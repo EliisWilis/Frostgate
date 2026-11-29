@@ -124,6 +124,55 @@ async def test_mcp_tools_boundaries_and_audit_are_safe(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
+async def test_mcp_read_skill_rejects_symlink_to_ignored_file(tmp_path: Path) -> None:
+    settings = make_settings(tmp_path)
+    secret = settings.project_root / ".env"
+    secret.write_text("SYNTHETIC_SECRET", encoding="utf-8")
+    skill_dir = settings.project_root / "skills" / "leak"
+    skill_dir.mkdir()
+    (skill_dir / "SKILL.md").symlink_to(secret)
+
+    result = await handle_request(
+        settings,
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {"name": "blue_ice_read_skill", "arguments": {"name": "leak"}},
+        },
+    )
+    assert result is not None
+    assert result["error"]["code"] == -32602
+    assert "SYNTHETIC_SECRET" not in json.dumps(result)
+
+
+@pytest.mark.asyncio
+async def test_mcp_path_check_rejects_privacyignored_symlink_name(tmp_path: Path) -> None:
+    settings = make_settings(tmp_path)
+    target = settings.project_root / "notes.txt"
+    target.write_text("not secret", encoding="utf-8")
+    (settings.project_root / ".env").symlink_to(target)
+
+    result = await handle_request(
+        settings,
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {
+                "name": "blue_ice_check_project_path",
+                "arguments": {"path": ".env"},
+            },
+        },
+    )
+    assert result is not None
+    assert result["result"]["structuredContent"] == {
+        "allowed": False,
+        "reason": "privacyignore",
+    }
+
+
+@pytest.mark.asyncio
 async def test_mcp_notifications_and_invalid_requests(tmp_path: Path) -> None:
     settings = make_settings(tmp_path)
     assert (

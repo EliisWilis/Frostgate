@@ -24,6 +24,7 @@ Blue Ice Project is an early-stage local proxy that sits between a coding client
 - Keep the upstream provider key in the gateway environment or OS keyring, separate from the local bearer token used by an agent.
 - Discover model IDs through authenticated `/v1/models` when the selected upstream supports a compatible catalog.
 - Apply configurable, bounded request/response checks and metadata-only local audit events; these controls are heuristics, not a sandbox.
+- Optionally enable Anthropic Messages and Gemini GenerateContent adapters; both are disabled by default and cover only a mapped subset.
 - Use the optional plain-text TypeScript/Node terminal client to inspect models and delegate supported commands.
 
 The repository includes a real offline demonstration rather than a hosted AI playground: it uses synthetic provider responses to exercise authentication, model listing, and chat completion without a real key or external network call.
@@ -89,12 +90,12 @@ The project is in **Alpha**. Versions and optional dependencies are declared in 
 | `GET /v1/models` | Configured local service | Requires the local bearer token by default; fetches the selected provider's OpenAI-compatible model catalog. If the provider returns `404`, `405`, or `501`, Blue Ice returns the configured model only and marks the response with `X-Blue-Ice-Models-Source: configured-fallback`. |
 | `POST /v1/chat/completions` | Supported provider routes | OpenAI Chat Completions-compatible requests; provider and model must be configured. |
 | `POST /v1/responses` | Native Responses only | Available for built-in `openai` or a custom provider with an explicitly registered native `responses_url`. Other providers return `501`; no lossy Chat Completions-to-Responses translation is attempted. |
-| `POST /v1/messages` | Native-agent adapter | Anthropic Messages-shaped requests are translated to the selected provider's Chat Completions route and replayed as buffered JSON or SSE. |
-| `POST /v1beta/models/{model}:generateContent` | Native-agent adapter | Gemini GenerateContent-shaped requests are translated to Chat Completions and returned as Gemini-shaped JSON or buffered SSE. |
+| `POST /v1/messages` | Opt-in native-agent adapter | Enable with `native_anthropic_enabled: true`. Applies ingress path checks, secret redaction, optional LLM Guard scanning and egress checks; buffered JSON/SSE is replayed after inspection. |
+| `POST /v1beta/models/{model}:generateContent` and `:streamGenerateContent` | Opt-in native-agent adapter | Enable with `native_gemini_enabled: true`. Translates the supported text/function-call subset through Chat Completions and returns Gemini-shaped JSON or buffered SSE; unsupported part types are rejected. |
 
 Built-in Chat Completions destinations are **OpenAI, OpenRouter, Groq, Google, Cerebras, and loopback-only Ollama**. Blue Ice is not limited to that list: add any trusted provider or gateway that implements OpenAI Chat Completions with Bearer authentication. Custom providers may supply an explicit `models_url`; otherwise Blue Ice derives `/models` from the configured `/chat/completions` endpoint. Ollama model names are discovered from its local tags API. A custom Responses URL is optional and must be explicitly supplied for an upstream that implements the native Responses API.
 
-This is a broad compatibility path, not support for every proprietary protocol. Blue Ice now includes bounded Anthropic Messages and Gemini GenerateContent adapters, but the adapters cover the mapped text/tool subset and must still be verified with each installed client version. Other provider-specific APIs still need dedicated adapters. See the [agent compatibility guide](docs/agent-integrations.md) for client-specific limits.
+This is a broad compatibility path, not support for every proprietary protocol. The opt-in Anthropic Messages and Gemini GenerateContent adapters cover only the mapped text/tool subset; Gemini multimodal parts are not translated. They must still be verified with each installed client version. Other provider-specific APIs still need dedicated adapters. See the [agent compatibility guide](docs/agent-integrations.md) for client-specific limits.
 
 Having an OpenAI-compatible base URL does not prove that a client uses a supported route, authentication header, streaming format, tool-call format, or model feature. Client examples are not certification or end-to-end test results. See [agent integration status](docs/agent-integrations.md).
 
@@ -323,7 +324,7 @@ The initial MCP tools are read-only: capability discovery, model listing, metada
 
 ## Use the TypeScript/Node terminal client
 
-The Node client is an optional plain-text TypeScript front end. It uses ordinary text labels, with no decorative terminal symbols or ANSI styling. It does not read or handle provider API keys. Its `models` command reads the private local token file and calls only `127.0.0.1`; other commands delegate to the Python CLI.
+The Node client is an optional plain-text TypeScript front end. It uses ordinary text labels, with no decorative terminal symbols or ANSI styling. It does not read or handle provider API keys. Its `models` command reads the private local token file and calls only `127.0.0.1`; other commands delegate to the Python CLI. Token ownership/permission validation in `models` is currently Unix-oriented; on Windows, use the Python `blue-ice` CLI until equivalent secure ACL validation is implemented and tested.
 
 From the repository root, after installing the Python package:
 
@@ -356,7 +357,7 @@ The current documented integration paths are:
 - **Chat Completions endpoint configuration documented:** Hermes Agent, OpenClaw, Cline, Continue, and Qwen Code. This describes their configuration options; tool calls, streaming, local Bearer-header behavior, or model features can still need verification for the installed version.
 - **Conditional setup:** OpenCode, Kilo Code, Roo Code, Aider, and Goose because important details such as exact route, local-token header handling, streaming, or native tool calls are not established for Blue Ice.
 - **Responses-only and conditional:** Codex CLI and Codex desktop require a native Responses endpoint and compatible streaming, continuation, and tool behavior. Codex Security CLI has separate authentication and configuration and is not verified.
-- **Not directly compatible with the current API:** Claude Code documents the Anthropic Messages protocol; Gemini CLI documents the Gemini API protocol. Blue Ice does not expose those APIs.
+- **Conditional native adapters:** Claude Code can use the opt-in Anthropic `/v1/messages` adapter, and Gemini CLI can use the opt-in Gemini GenerateContent adapter. Both remain unverified with specific client releases and cover only the mapped subset.
 - **Unclear:** Cursor's custom-base-URL path does not establish reliable loopback access or safe local-token forwarding, and its request protocol can vary by model.
 
 ### Agent connection matrix
@@ -369,8 +370,8 @@ Use the official installation method for the agent, then apply the connection pa
 | Hermes Agent | OpenAI Chat Completions at `/v1` | Documented, untested | Configure the custom base URL and local token according to the agent guide. |
 | OpenCode | OpenAI-compatible provider at `/v1` | Conditional | Verify the exact request path and Bearer header for the installed adapter. |
 | OpenClaw | `openai-completions` provider at `/v1` | Documented, untested | Keep the token in its environment or secret file, not in a shared project config. |
-| Claude Code | Anthropic-shaped `/v1/messages` adapter | Implemented, untested | Only the mapped text/tool subset is covered; configure the local token as its gateway credential. |
-| Gemini CLI | Gemini-shaped `generateContent` adapter | Implemented, untested | Verify that the CLI sends the local token to the configured gateway rather than to Google directly. |
+| Claude Code | Anthropic-shaped `/v1/messages` adapter | Conditional, untested | Enable `native_anthropic_enabled`; only the mapped text/tool subset is covered. Configure the local token as its gateway credential. |
+| Gemini CLI | Gemini-shaped `generateContent` adapter | Conditional, untested | Enable `native_gemini_enabled`; only the mapped subset is covered. Verify that the CLI sends the local token to the gateway rather than Google directly. |
 | Kilo Code | OpenAI Compatible provider at `/v1` | Conditional | Confirm Bearer authentication, streaming, and tool-call behavior. |
 | Cline | OpenAI Compatible provider at `/v1` | Documented, untested | Store the token in user-level settings or an environment-backed secret. |
 | Roo Code | OpenAI Compatible provider at `/v1` | Conditional | Native tool calling and the selected protocol still require client-version testing. |
@@ -383,7 +384,7 @@ Use the official installation method for the agent, then apply the connection pa
 
 For exact install links, config files, credential locations, protocol details, and per-client caveats, use the [agent installation and compatibility guide](docs/agent-integrations.md). A client can be installed successfully and still fail against Blue Ice because of a route, protocol, model, streaming, or authentication mismatch.
 
-**No end-to-end integration test was completed for any agent in this list.** “Documented” means the client documentation describes a relevant configuration path, not that Blue Ice is certified or tested with that client. The [agent installation and compatibility guide](docs/agent-integrations.md) includes official install links, exact provider/key separation, configuration examples, protocol notes, and verification caveats for 15 clients.
+**No end-to-end integration test was completed for any agent in this list.** “Documented” means the client documentation describes a relevant configuration path, not that Blue Ice is certified or tested with that client. Automated tests cover gateway adapter/security contracts, not compatibility with a particular agent release. The [agent installation and compatibility guide](docs/agent-integrations.md) includes official install links, exact provider/key separation, configuration examples, protocol notes, and verification caveats for 15 clients.
 
 ## Troubleshooting
 
@@ -425,7 +426,7 @@ The Python CLI is `blue-ice`. The TypeScript/Node front end is `blue-ice-node` a
 | `blue-ice provider use NAME [--model MODEL] [--config PATH]` | Select one built-in or registered provider explicitly. |
 | `blue-ice provider add NAME --url URL [--models-url URL] [--responses-url URL] [--model MODEL] [--keyring]` | Register a trusted HTTPS OpenAI-compatible provider and optional model-catalog URL; API keys are never command-line arguments. |
 | `blue-ice audit [--limit 1..500] [--config PATH]` | Display recent metadata-only audit records; default limit is 50. |
-| `blue-ice-node models [--port N]` | Query and print models exposed by the local `/v1/models` endpoint. |
+| `blue-ice-node models [--port N]` | Query and print models exposed by local `/v1/models` on supported Unix-like systems; Windows token ACL validation is not yet supported by this command. |
 
 For help on an individual command, run `blue-ice COMMAND --help`, for example `blue-ice provider add --help`. The Python executable is required for delegated commands from the Node client.
 
@@ -478,6 +479,7 @@ python -m pip install -e '.[dev]'
 pytest
 ruff check src tests
 ruff format --check src tests
+mypy src
 python -m compileall -q src tests
 
 cd cli-node
@@ -486,7 +488,7 @@ npm run build
 node dist/index.js help
 ```
 
-The Node package can also be linked locally as `blue-ice-node` with `npm link`. These checks are useful regression tests; passing them does not prove the software is vulnerability-free. Report reproducible security issues without including real credentials or private prompt content.
+The Node package can also be linked locally as `blue-ice-node` with `npm link`. GitHub Actions runs tests, the offline demo, Ruff, Python compilation, mypy, and the Node 20 TypeScript build on Linux. These checks are useful regression tests; passing them does not prove the software is vulnerability-free or verify Windows ACL behavior. Report reproducible security issues without including real credentials or private prompt content.
 
 ## Project documentation
 

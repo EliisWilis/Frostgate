@@ -8,4 +8,4 @@ A2A and MCP have different boundaries:
 - A2A connects agents for delegation, task lifecycle, streaming, and work results.
 - The Responses API remains the model-traffic path from Codex to Blue Ice.
 
-A2A is not currently a required runtime dependency, and no A2A facade is active in the gateway. Any facade implementation must wait for a clear delegation requirement and have its own authentication, authorization, bounded task state, audit metadata, egress checks, and contract tests. Do not claim full A2A support merely because the reference repository is available.
+A2A is an optional, limited facade, not a required runtime dependency or a full implementation of the protocol. When `a2a_enabled` is true, the gateway exposes `/.well-known/agent-card.json` and authenticated `POST /a2a` (also `/a2a/`). The current handler accepts a text message, routes it through the normal chat policy pipeline, and returns a completed text response. It does not implement the A2A task lifecycle, streaming, push notifications, or durable task state. Keep these limits explicit; do not claim full A2A support merely because the reference repository is available.

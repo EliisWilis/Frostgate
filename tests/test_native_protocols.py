@@ -10,6 +10,7 @@ import pytest
 
 from aegis.app import create_app
 from aegis.config import Settings
+from aegis.llm_guard_adapter import ScannerUnavailable
 
 
 class NativeResponse:
@@ -70,6 +71,50 @@ def _app(settings: Settings, provider: NativeProvider):
     app = create_app(settings, http_client=provider)
     app.state.http_client = provider
     return app
+
+
+@pytest.mark.asyncio
+async def test_native_anthropic_path_policy_blocks_before_provider_call(base_settings, monkeypatch):
+    monkeypatch.setenv("AEGIS_ANTHROPIC_API_KEY", "anthropic-upstream-key")
+    provider = NativeProvider(b"{}", "application/json")
+    response = await _post(
+        _app(base_settings, provider),
+        "/v1/messages",
+        {
+            "model": "claude-test",
+            "max_tokens": 20,
+            "messages": [
+                {"role": "user", "content": f"Read {base_settings.project_root / '.env'}"}
+            ],
+        },
+    )
+    assert response.status_code == 403
+    assert not provider.calls
+
+
+@pytest.mark.asyncio
+async def test_native_anthropic_scanner_unavailable_fails_closed(base_settings, monkeypatch):
+    monkeypatch.setenv("AEGIS_ANTHROPIC_API_KEY", "anthropic-upstream-key")
+    base_settings = replace(base_settings, llm_guard_enabled=True)
+
+    def unavailable(*_args, **_kwargs):
+        raise ScannerUnavailable("synthetic scanner outage")
+
+    monkeypatch.setattr("aegis.app.build_default_scanners", lambda: ([], []))
+    monkeypatch.setattr("aegis.app.scan_input", unavailable)
+    provider = NativeProvider(b"{}", "application/json")
+    response = await _post(
+        _app(base_settings, provider),
+        "/v1/messages",
+        {
+            "model": "claude-test",
+            "max_tokens": 20,
+            "messages": [{"role": "user", "content": "hello"}],
+        },
+    )
+    assert response.status_code == 503
+    assert response.json()["error"]["type"] == "scanner_unavailable"
+    assert not provider.calls
 
 
 @pytest.mark.asyncio

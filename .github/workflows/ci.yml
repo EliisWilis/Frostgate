@@ -30,6 +30,7 @@ jobs:
           python examples/offline_demo.py
           ruff check src tests examples/offline_demo.py
           ruff format --check src tests examples/offline_demo.py
+          mypy src
           python -m compileall -q src tests examples/offline_demo.py
 
       - name: Set up Node.js

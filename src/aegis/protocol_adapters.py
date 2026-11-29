@@ -252,14 +252,72 @@ def gemini_to_chat(payload: dict[str, Any]) -> dict[str, Any]:
         text = _gemini_parts_text(system.get("parts"))
         if text:
             messages.append({"role": "system", "content": text})
+    call_ids: dict[str, list[str]] = {}
+    call_number = 0
     for content in contents:
         if not isinstance(content, dict):
-            continue
+            raise ValueError("Gemini content entries must be objects")
         role = "assistant" if content.get("role") == "model" else "user"
         parts = content.get("parts", [])
-        text = _gemini_parts_text(parts)
-        if text:
-            messages.append({"role": role, "content": text})
+        if not isinstance(parts, list):
+            raise ValueError("Gemini content parts must be an array")
+        text_parts: list[str] = []
+        tool_calls: list[dict[str, Any]] = []
+        tool_results: list[dict[str, Any]] = []
+        for part in parts:
+            if not isinstance(part, dict):
+                raise ValueError("Gemini content parts must be objects")
+            if isinstance(part.get("text"), str):
+                text_parts.append(part["text"])
+            elif isinstance(part.get("functionCall"), dict):
+                call = part["functionCall"]
+                name = call.get("name")
+                if not isinstance(name, str) or not name:
+                    raise ValueError("Gemini functionCall requires a function name")
+                call_number += 1
+                call_id = f"gemini_call_{call_number}"
+                call_ids.setdefault(name, []).append(call_id)
+                tool_calls.append(
+                    {
+                        "id": call_id,
+                        "type": "function",
+                        "function": {
+                            "name": name,
+                            "arguments": _json_arguments(call.get("args", {})),
+                        },
+                    }
+                )
+            elif isinstance(part.get("functionResponse"), dict):
+                response = part["functionResponse"]
+                name = response.get("name")
+                pending = call_ids.get(name) if isinstance(name, str) else None
+                if not pending:
+                    raise ValueError("Gemini functionResponse has no matching functionCall")
+                call_id = pending.pop(0)
+                tool_result = response.get("response", {})
+                tool_results.append(
+                    {
+                        "role": "tool",
+                        "tool_call_id": call_id,
+                        "content": (
+                            tool_result
+                            if isinstance(tool_result, str)
+                            else _json_arguments(tool_result)
+                        ),
+                    }
+                )
+            else:
+                raise ValueError("Gemini part type is not supported by the Chat adapter")
+        if role == "assistant":
+            if text_parts or tool_calls:
+                item: dict[str, Any] = {"role": "assistant", "content": "".join(text_parts) or None}
+                if tool_calls:
+                    item["tool_calls"] = tool_calls
+                messages.append(item)
+        else:
+            if text_parts:
+                messages.append({"role": "user", "content": "".join(text_parts)})
+            messages.extend(tool_results)
     result: dict[str, Any] = {
         "model": str(payload.get("model", "gemini")),
         "messages": messages,
@@ -299,8 +357,39 @@ def chat_to_gemini(response: dict[str, Any]) -> dict[str, Any]:
     parts: list[dict[str, Any]] = []
     if isinstance(message.get("content"), str) and message["content"]:
         parts.append({"text": message["content"]})
+    calls = message.get("tool_calls", [])
+    if calls is not None and not isinstance(calls, list):
+        raise ValueError("Chat response tool_calls must be an array")
+    for call in calls or []:
+        if not isinstance(call, dict) or not isinstance(call.get("function"), dict):
+            raise ValueError("Chat response contains an invalid tool call")
+        function = call["function"]
+        name = function.get("name")
+        if not isinstance(name, str) or not name:
+            raise ValueError("Chat tool call is missing a function name")
+        parts.append(
+            {
+                "functionCall": {
+                    "name": name,
+                    "args": _parse_arguments(function.get("arguments", "{}")),
+                }
+            }
+        )
+    finish = choices[0].get("finish_reason")
+    if finish is not None and not isinstance(finish, str):
+        raise ValueError("Chat response finish_reason must be a string")
+    finish_map = {"length": "MAX_TOKENS", "content_filter": "SAFETY"}
+    finish_reason = (
+        finish_map.get(
+            finish, "STOP" if finish in {"stop", "tool_calls", "function_call"} else "OTHER"
+        )
+        if finish is not None
+        else "STOP"
+    )
     return {
-        "candidates": [{"content": {"role": "model", "parts": parts}, "finishReason": "STOP"}],
+        "candidates": [
+            {"content": {"role": "model", "parts": parts}, "finishReason": finish_reason}
+        ],
         "usageMetadata": {
             "promptTokenCount": response.get("usage", {}).get("prompt_tokens", 0),
             "candidatesTokenCount": response.get("usage", {}).get("completion_tokens", 0),

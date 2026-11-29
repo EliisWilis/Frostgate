@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import fnmatch
 import json
+import os
 import sys
 from collections.abc import Awaitable, Callable
 from pathlib import Path
@@ -142,12 +144,20 @@ def _skill_path(settings: Settings, name: Any) -> Path:
     if name in {".", ".."} or "/" in name or "\\" in name or any(ord(ch) < 32 for ch in name):
         raise ValueError("skill name must be a single directory name")
     for root in _skill_roots(settings):
-        candidate = (root / name / "SKILL.md").resolve(strict=False)
+        skill_dir = root / name
+        skill_file = skill_dir / "SKILL.md"
+        if skill_dir.is_symlink() or skill_file.is_symlink():
+            continue
+        lexical_relative = skill_file.relative_to(settings.project_root)
+        if not check_project_path(settings, str(lexical_relative))["allowed"]:
+            continue
+        candidate = skill_file.resolve(strict=False)
         try:
             candidate.relative_to(root.resolve())
         except ValueError:
             continue
-        if candidate.is_file() and not candidate.is_symlink():
+        resolved_relative = candidate.relative_to(settings.project_root)
+        if candidate.is_file() and check_project_path(settings, str(resolved_relative))["allowed"]:
             return candidate
     raise ValueError("skill was not found")
 
@@ -180,12 +190,29 @@ def check_project_path(settings: Settings, relative_path: Any) -> dict[str, Any]
         or len(relative_path) > _MAX_PATH_LENGTH
     ):
         raise ValueError("path is invalid")
+    lexical = Path(os.path.normpath(relative_path))
+    try:
+        lexical_relative = lexical.relative_to(settings.project_root)
+    except ValueError:
+        if lexical.is_absolute():
+            return {"allowed": False, "reason": "outside_project_root"}
+        lexical_relative = lexical
+    lexical_name = str(lexical_relative).replace("\\", "/")
+    if any(
+        fnmatch.fnmatchcase(lexical_name, rule.replace("\\", "/"))
+        or Path(lexical_name).match(rule.replace("\\", "/"))
+        for rule in settings.privacyignore_rules
+    ):
+        return {"allowed": False, "reason": "privacyignore"}
     candidate = (settings.project_root / relative_path).resolve(strict=False)
     try:
         relative = candidate.relative_to(settings.project_root)
     except ValueError:
         return {"allowed": False, "reason": "outside_project_root"}
-    if any(candidate.match(rule) for rule in settings.privacyignore_rules):
+    if any(
+        candidate.match(rule) or fnmatch.fnmatchcase(str(relative), rule.replace("\\", "/"))
+        for rule in settings.privacyignore_rules
+    ):
         return {"allowed": False, "reason": "privacyignore"}
     return {
         "allowed": True,

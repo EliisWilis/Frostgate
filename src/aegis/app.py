@@ -1020,6 +1020,88 @@ def create_app(
         finally:
             vault.clear()
 
+    def _secure_native_ingress(payload: Any) -> tuple[dict[str, Any], SessionVault, int]:
+        """Apply path policy, secret redaction, and configured scanners to native bodies."""
+        if not isinstance(payload, dict):
+            raise ValueError("JSON request body must be an object")
+        findings = inspect_messages([payload], settings.project_root, settings.privacyignore_rules)
+        if findings:
+            raise PolicyBlocked(
+                sorted({str(item.get("code", "path_policy_block")) for item in findings}),
+                public_message="Message references a path outside the permitted project context",
+            )
+        vault = SessionVault(ttl_seconds=180.0)
+        redacted_count = 0
+
+        def redact_and_scan(value: str) -> str:
+            nonlocal redacted_count
+            cleaned, count = redact_text(value, vault)
+            redacted_count += count
+            if settings.llm_guard_enabled:
+                cleaned, changed = scan_input(cleaned, input_scanners or [])
+                redacted_count += changed
+            return cleaned
+
+        try:
+            cleaned_payload = _transform_strings(copy.deepcopy(payload), redact_and_scan)
+        except Exception:
+            vault.clear()
+            raise
+        return cleaned_payload, vault, redacted_count
+
+    def _secure_native_output(value: dict[str, Any] | bytes, prompt: str) -> dict[str, Any] | bytes:
+        """Scan native JSON/SSE output, then apply the egress firewall before replay."""
+
+        def scan_text(text: str) -> str:
+            if settings.llm_guard_enabled:
+                return scan_output(text, prompt, output_scanners or [])[0]
+            return text
+
+        if isinstance(value, bytes):
+            try:
+                source = value.decode("utf-8")
+            except UnicodeError:
+                raise ProviderRequestError("provider returned an invalid native response") from None
+            output_lines: list[str] = []
+            inspect_values: list[str] = []
+            for line in source.splitlines():
+                if line.startswith("data:"):
+                    prefix, data = line[:5], line[5:].lstrip()
+                    if data != "[DONE]":
+                        try:
+                            parsed = json.loads(data)
+                        except json.JSONDecodeError:
+                            inspect_values.append(data)
+                        else:
+                            if isinstance(parsed, dict):
+                                parsed = _transform_strings(parsed, scan_text)
+                                inspect_values.extend(_all_strings(parsed))
+                                data = json.dumps(parsed, separators=(",", ":"), ensure_ascii=False)
+                            else:
+                                inspect_values.extend(_all_strings(parsed))
+                    output_lines.append(f"{prefix} {data}" if data else prefix)
+                else:
+                    output_lines.append(line)
+            replay = ("\n".join(output_lines) + "\n\n").encode("utf-8")
+            findings = inspect_output(
+                "\n".join(inspect_values), allowed_domains=settings.allowed_domains
+            )
+            if findings:
+                raise PolicyBlocked(
+                    sorted({str(item.get("rule", "egress_policy_block")) for item in findings})
+                )
+            return replay
+
+        scanned = _transform_strings(value, scan_text)
+        findings = inspect_output(
+            "\n".join(_all_strings(scanned)), allowed_domains=settings.allowed_domains
+        )
+        if findings:
+            raise PolicyBlocked(
+                sorted({str(item.get("rule", "egress_policy_block")) for item in findings})
+            )
+        return scanned
+
     @app.post("/v1/messages")
     async def anthropic_messages(request: Request) -> Response:
         if not settings.native_anthropic_enabled:
@@ -1058,12 +1140,11 @@ def create_app(
         denied = await require_local_auth(request, ("authorization", "x-api-key"))
         if denied:
             return denied
+        vault: SessionVault | None = None
         try:
             payload = await request.json()
-            vault = SessionVault(ttl_seconds=180.0)
-            clean_payload = _transform_strings(
-                copy.deepcopy(payload), lambda value: redact_text(value, vault)[0]
-            )
+            clean_payload, vault, _redacted_count = _secure_native_ingress(payload)
+            prompt = "\n".join(_all_strings(clean_payload))
             result = await forward_anthropic_messages(
                 clean_payload,
                 api_key=resolve_provider_key(settings, provider="anthropic") or "",
@@ -1071,6 +1152,7 @@ def create_app(
                 max_response_bytes=settings.max_response_bytes,
                 client_headers=request.headers,
             )
+            result = _secure_native_output(result, prompt)
             mapping = _collect_vault_mapping(clean_payload, vault)
             if isinstance(result, bytes):
                 text = result.decode("utf-8", errors="replace")
@@ -1142,6 +1224,9 @@ def create_app(
                     }
                 },
             )
+        finally:
+            if vault is not None:
+                vault.clear()
 
     @app.post("/v1beta/models/{model}:generateContent")
     @app.post("/v1beta/models/{model}:streamGenerateContent")
@@ -1182,20 +1267,28 @@ def create_app(
         denied = await require_local_auth(request, ("authorization", "x-goog-api-key"))
         if denied:
             return denied
+        vault: SessionVault | None = None
         try:
             payload = await request.json()
+            clean_payload, vault, _redacted_count = _secure_native_ingress(payload)
+            prompt = "\n".join(_all_strings(clean_payload))
             stream = request.url.path.endswith(":streamGenerateContent")
             result = await forward_gemini_generate_content(
                 model,
-                payload,
+                clean_payload,
                 api_key=resolve_provider_key(settings, provider="google") or "",
                 client=app.state.http_client,
                 max_response_bytes=settings.max_response_bytes,
                 stream=stream,
             )
+            result = _secure_native_output(result, prompt)
+            mapping = _collect_vault_mapping(clean_payload, vault)
             if isinstance(result, bytes):
+                text = reconstruct(result.decode("utf-8"), vault=mapping)[0]
+                if inspect_output(text, allowed_domains=settings.allowed_domains):
+                    raise PolicyBlocked(["egress_policy_block"])
                 normalized: list[str] = []
-                for line in result.decode("utf-8", errors="replace").splitlines():
+                for line in text.splitlines():
                     if line.startswith("data: "):
                         try:
                             line = "data: " + json.dumps(
@@ -1208,7 +1301,14 @@ def create_app(
                     content=("\n".join(normalized) + "\n\n").encode(),
                     media_type="text/event-stream",
                 )
-            return JSONResponse(content=result)
+            restored = _transform_strings(
+                result, lambda value: reconstruct(value, vault=mapping)[0]
+            )
+            if inspect_output(
+                "\n".join(_all_strings(restored)), allowed_domains=settings.allowed_domains
+            ):
+                raise PolicyBlocked(["egress_policy_block"])
+            return JSONResponse(content=restored)
         except PolicyBlocked as exc:
             return JSONResponse(
                 status_code=403,
@@ -1242,6 +1342,9 @@ def create_app(
                     }
                 },
             )
+        finally:
+            if vault is not None:
+                vault.clear()
 
     @app.post("/v1/responses")
     async def responses(request: Request) -> Response:

@@ -104,6 +104,7 @@ def append_event(
         | os.O_CREAT
         | getattr(os, "O_CLOEXEC", 0)
         | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_NONBLOCK", 0)
     )
     with _lock:
         fd = os.open(path, flags, 0o600)
@@ -130,7 +131,12 @@ def read_events(path: Path, limit: int = 50) -> list[dict[str, Any]]:
         raise ValueError("limit must be between 1 and 500")
     fd: int | None = None
     try:
-        flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0)
+        flags = (
+            os.O_RDONLY
+            | getattr(os, "O_CLOEXEC", 0)
+            | getattr(os, "O_NOFOLLOW", 0)
+            | getattr(os, "O_NONBLOCK", 0)
+        )
         fd = os.open(path, flags)
         info = os.fstat(fd)
         if (

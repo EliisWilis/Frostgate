@@ -290,7 +290,10 @@ def load_settings(config_path: str | os.PathLike[str] | None = None) -> Settings
         or any(ord(ch) < 32 for ch in model)
     ):
         raise ConfigurationError("Model must be a non-empty, bounded string")
-    if merged["key_source"] not in {"env", "keyring"}:
+    if not isinstance(merged["key_source"], str) or merged["key_source"] not in {
+        "env",
+        "keyring",
+    }:
         raise ConfigurationError("key_source must be env or keyring")
     for key in (
         "require_local_auth",

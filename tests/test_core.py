@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -23,6 +24,8 @@ from aegis.routing.privacy_router import (
     ProviderRequestError,
     _validate_custom_responses_endpoint,
     forward_chat,
+    forward_models,
+    forward_responses,
 )
 
 
@@ -121,6 +124,19 @@ def test_custom_responses_endpoint_requires_https_and_responses_path():
         validate_custom_responses_provider(
             "vendorx", "https://api.vendor.example/v1/chat/completions"
         )
+
+
+@pytest.mark.parametrize("invalid_key_source", [[], {}, 3, None])
+def test_settings_rejects_non_string_key_source(tmp_path: Path, invalid_key_source):
+    import yaml
+
+    config = default_config(tmp_path)
+    config["project_root"] = str(tmp_path)
+    config["key_source"] = invalid_key_source
+    config_path = tmp_path / "config.yaml"
+    config_path.write_text(yaml.safe_dump(config), encoding="utf-8")
+    with pytest.raises(ConfigurationError, match="key_source"):
+        load_settings(config_path)
 
 
 @pytest.mark.asyncio
@@ -252,6 +268,7 @@ async def test_router_uses_allowlisted_destination_and_openrouter_preferences():
     assert body["provider"]["data_collection"] == "deny"
     assert body["provider"]["zdr"] is True
     assert client.calls[0][1]["headers"]["Authorization"] == "Bearer provider-key"
+    assert client.calls[0][1]["follow_redirects"] is False
 
 
 @pytest.mark.asyncio
@@ -281,6 +298,7 @@ async def test_router_reads_streaming_response_within_configured_limit():
     )
     assert result["choices"][0]["message"]["content"] == "ok"
     assert client.calls[0][0] == "POST"
+    assert client.calls[0][2]["follow_redirects"] is False
 
 
 @pytest.mark.asyncio
@@ -296,6 +314,25 @@ async def test_router_stops_reading_stream_when_response_exceeds_limit():
             max_response_bytes=1024,
         )
     assert response.read_count == 2
+
+
+@pytest.mark.asyncio
+async def test_models_stream_request_disables_redirects():
+    response = FakeStreamingResponse([b'{"data":[{"id":"model-a"}]}'])
+    client = FakeStreamingClient(response)
+    models = await forward_models("groq", "provider-key", client)
+    assert models[0]["id"] == "model-a"
+    assert client.calls[0][2]["follow_redirects"] is False
+
+
+@pytest.mark.asyncio
+async def test_responses_request_disables_redirects():
+    client = FakeClient()
+    result = await forward_responses(
+        "openai", {"model": "test-model", "input": "hello"}, "provider-key", client
+    )
+    assert result.get("id") == "chat_1" or "choices" in result
+    assert client.calls[0][1]["follow_redirects"] is False
 
 
 def test_audit_accepts_valid_custom_provider_and_returns_allowlisted_fields(tmp_path: Path):
@@ -345,6 +382,13 @@ def test_audit_rejects_oversized_existing_file(tmp_path: Path):
             outcome="allowed",
             provider="openrouter",
         )
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="FIFO creation is not supported")
+def test_audit_reader_does_not_block_on_fifo(tmp_path: Path):
+    fifo = tmp_path / "audit.fifo"
+    os.mkfifo(fifo)
+    assert read_events(fifo) == []
 
 
 def test_audit_reader_rejects_unhashable_event_metadata(tmp_path: Path):

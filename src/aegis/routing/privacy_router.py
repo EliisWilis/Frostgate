@@ -70,6 +70,7 @@ async def _bounded_post(
             json=body,
             headers=headers,
             timeout=_TIMEOUT_SECONDS,
+            follow_redirects=False,
         ) as response:
             status_code = getattr(response, "status_code", None)
             if not isinstance(status_code, int) or not 200 <= status_code < 300:
@@ -102,6 +103,7 @@ async def _bounded_post(
         json=body,
         headers=headers,
         timeout=_TIMEOUT_SECONDS,
+        follow_redirects=False,
     )
     status_code = getattr(response, "status_code", None)
     if not isinstance(status_code, int) or not 200 <= status_code < 300:
@@ -289,7 +291,7 @@ async def forward_models(
         stream_method = getattr(client, "stream", None)
         if callable(stream_method):
             async with stream_method(
-                "GET", endpoint, headers=headers, timeout=_TIMEOUT_SECONDS
+                "GET", endpoint, headers=headers, timeout=_TIMEOUT_SECONDS, follow_redirects=False
             ) as response:
                 status_code = getattr(response, "status_code", None)
                 if not isinstance(status_code, int) or not 200 <= status_code < 300:
@@ -559,7 +561,12 @@ async def forward_responses(
         stream_method = getattr(client, "stream", None)
         if callable(stream_method):
             async with stream_method(
-                "POST", endpoint, json=body, headers=headers, timeout=_TIMEOUT_SECONDS
+                "POST",
+                endpoint,
+                json=body,
+                headers=headers,
+                timeout=_TIMEOUT_SECONDS,
+                follow_redirects=False,
             ) as response:
                 status_code = getattr(response, "status_code", None)
                 if not isinstance(status_code, int) or not 200 <= status_code < 300:
@@ -590,6 +597,7 @@ async def forward_responses(
                 json=body,
                 headers=headers,
                 timeout=_TIMEOUT_SECONDS,
+                follow_redirects=False,
             )
             status_code = getattr(response, "status_code", None)
             if not isinstance(status_code, int) or not 200 <= status_code < 300:

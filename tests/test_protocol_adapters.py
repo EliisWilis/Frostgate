@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import pytest
+
 from aegis.protocol_adapters import (
     anthropic_to_chat,
     chat_to_anthropic,
@@ -83,3 +85,72 @@ def test_gemini_translation_maps_system_and_generation_config():
     assert chat_to_gemini({"choices": [{"message": {"content": "Hi"}}]})["candidates"][0][
         "content"
     ]["parts"] == [{"text": "Hi"}]
+
+
+def test_gemini_function_call_and_response_round_trip():
+    translated = gemini_to_chat(
+        {
+            "contents": [
+                {
+                    "role": "model",
+                    "parts": [{"functionCall": {"name": "lookup", "args": {"q": "x"}}}],
+                },
+                {
+                    "role": "user",
+                    "parts": [{"functionResponse": {"name": "lookup", "response": {"ok": True}}}],
+                },
+            ]
+        }
+    )
+    call_id = translated["messages"][0]["tool_calls"][0]["id"]
+    assert translated["messages"][1] == {
+        "role": "tool",
+        "tool_call_id": call_id,
+        "content": '{"ok":true}',
+    }
+
+    gemini = chat_to_gemini(
+        {
+            "choices": [
+                {
+                    "message": {
+                        "tool_calls": [
+                            {
+                                "id": call_id,
+                                "function": {"name": "lookup", "arguments": '{"q":"x"}'},
+                            }
+                        ]
+                    },
+                    "finish_reason": "tool_calls",
+                }
+            ]
+        }
+    )
+    assert gemini["candidates"][0]["content"]["parts"] == [
+        {"functionCall": {"name": "lookup", "args": {"q": "x"}}}
+    ]
+    assert gemini["candidates"][0]["finishReason"] == "STOP"
+
+
+@pytest.mark.parametrize(
+    ("finish_reason", "expected"), [("length", "MAX_TOKENS"), ("content_filter", "SAFETY")]
+)
+def test_chat_to_gemini_preserves_finish_reason(finish_reason, expected):
+    response = chat_to_gemini(
+        {"choices": [{"message": {"content": "partial"}, "finish_reason": finish_reason}]}
+    )
+    assert response["candidates"][0]["finishReason"] == expected
+
+
+def test_gemini_adapter_rejects_unmapped_multimodal_parts():
+    with pytest.raises(ValueError, match="not supported"):
+        gemini_to_chat(
+            {
+                "contents": [
+                    {
+                        "role": "user",
+                        "parts": [{"inlineData": {"mimeType": "image/png", "data": "abc"}}],
+                    }
+                ]
+            }
+        )
