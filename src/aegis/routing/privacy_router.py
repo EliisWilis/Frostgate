@@ -13,7 +13,7 @@ import json
 import math
 import socket
 from collections.abc import Mapping
-from typing import Any, Literal, Protocol
+from typing import Any, Literal, Protocol, cast
 from urllib.parse import urlsplit
 
 Provider = Literal["openai", "openrouter", "groq", "google", "cerebras", "ollama"]
@@ -447,7 +447,7 @@ async def forward_chat(
         if not isinstance(provider, str) or not provider or len(provider) > 48:
             raise ValueError("custom provider name is invalid")
         selected = provider
-        endpoint = await _validate_custom_endpoint(endpoint_url)
+        endpoint = await _validate_custom_endpoint(cast(str, endpoint_url))
     else:
         selected = _validated_provider(provider)
         endpoint = _PROVIDER_URLS[selected]
@@ -474,7 +474,7 @@ async def forward_chat(
             import httpx  # type: ignore[import-not-found]
         except ImportError as exc:
             raise RuntimeError("httpx is required unless an async client is supplied") from exc
-        client = httpx.AsyncClient()
+        client = cast(AsyncChatClient, httpx.AsyncClient())
 
     try:
         for attempt in range(_MAX_ATTEMPTS):
@@ -511,7 +511,7 @@ async def forward_chat(
         raise ProviderRequestError("provider request exhausted bounded retries")
     finally:
         if owns_client:
-            await client.aclose()  # type: ignore[union-attr]
+            await cast(Any, client).aclose()
 
 
 async def forward_responses(

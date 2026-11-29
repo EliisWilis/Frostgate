@@ -9,6 +9,7 @@ from __future__ import annotations
 import ipaddress
 import re
 from collections.abc import Iterable
+from typing import cast
 from urllib.parse import unquote, urlsplit
 
 __all__ = ["inspect_output"]
@@ -301,5 +302,5 @@ def inspect_output(text: str, allowed_domains: Iterable[str] = ()) -> list[dict[
                 }
             )
 
-    findings.sort(key=lambda finding: (int(finding["start"]), str(finding["rule"])))
+    findings.sort(key=lambda finding: (cast(int, finding["start"]), str(finding["rule"])))
     return findings
