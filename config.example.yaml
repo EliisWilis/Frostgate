@@ -1,0 +1,58 @@
+# Copy into your private local config directory; do not add provider keys here.
+# The service currently defaults to ~/.frostgate/config.yaml.
+provider: openrouter
+model: openrouter/auto
+project_root: /absolute/path/to/your/project
+allowed_domains: []
+max_request_bytes: 2000000
+max_response_bytes: 8000000
+require_local_auth: true
+key_source: env
+registry_checks: false
+# Bounded SQLite cache for opt-in package-registry checks (six-hour TTL).
+# Set to null to disable caching; used only when registry_checks is enabled.
+registry_cache_path: /home/your-user/.frostgate/registry-cache.sqlite
+local_scan_enabled: false
+injection_guard_enabled: true
+encoded_secret_check_enabled: true
+provenance_signing_enabled: false
+# Create with `frostgate provenance keygen`; must stay an owner-only file.
+provenance_key_path: /home/your-user/.frostgate/provenance-key
+# Optional bounded pre-forward timing jitter (milliseconds, 0-2000).
+# This is timing noise only; it never adds model-visible padding.
+traffic_jitter_enabled: false
+traffic_jitter_min_ms: 0
+traffic_jitter_max_ms: 0
+# Optional synthetic honey-token canaries (diagnostic, observation only).
+# A canary is appended to the last user message and stripped from output.
+# A match is NOT proof of provider training. Disabled by default.
+honey_token_enabled: false
+# Create with `frostgate honey-token keygen`; must stay an owner-only file.
+honey_token_key_path: /home/your-user/.frostgate/honey-token-key
+# Optional AST-level identifier masking inside fenced code blocks.
+# Renaming can change program semantics; keep disabled unless reviewed.
+# Requires tree-sitter grammars; absent parsers fail closed (no change).
+ast_anonymize_enabled: false
+ast_anonymize_identifiers:
+  # identifier_name: replacement_name
+  # e.g. "my_api_client": "client_a"
+# Optional local loopback prompt summarization (Ollama at 127.0.0.1:11434).
+# Only the last string user message at or above min_chars is considered.
+# Disabled, short, or failed summarization keeps the original text.
+# The local Ollama instance receives the prompt text (loopback disclosure).
+hybrid_summarize_enabled: false
+hybrid_summarize_model: llama3.2
+hybrid_summarize_min_chars: 4000
+native_anthropic_enabled: false
+native_gemini_enabled: false
+mcp_enabled: false
+a2a_enabled: false
+custom_providers:
+  # Custom providers must be trusted HTTPS OpenAI-compatible endpoints.
+  # Keys are supplied separately, e.g. FROSTGATE_CUSTOM_VENDORX_API_KEY.
+  - name: vendorx
+    url: https://api.vendor.example/v1/chat/completions
+    # Enable only for an upstream verified to implement the native Responses API.
+    # responses_url: https://api.vendor.example/v1/responses
+audit_path: /home/your-user/.frostgate/audit.jsonl
+token_path: /home/your-user/.frostgate/local-token
