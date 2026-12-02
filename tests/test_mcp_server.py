@@ -7,9 +7,9 @@ from typing import Any
 import httpx
 import pytest
 
-from aegis.app import create_app
-from aegis.config import Settings
-from aegis.mcp_server import handle_request
+from frostgate.app import create_app
+from frostgate.config import Settings
+from frostgate.mcp_server import handle_request
 
 
 def make_settings(tmp_path: Path, *, require_local_auth: bool = False) -> Settings:
@@ -37,7 +37,7 @@ def make_settings(tmp_path: Path, *, require_local_auth: bool = False) -> Settin
         require_local_auth=require_local_auth,
         key_source="env",
         registry_checks=False,
-        llm_guard_enabled=False,
+        local_scan_enabled=False,
         custom_provider_urls=(),
         custom_models_urls=(),
         custom_responses_urls=(),
@@ -57,12 +57,12 @@ async def test_mcp_initialize_and_tools_are_read_only(tmp_path: Path) -> None:
         settings, {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}
     )
     assert initialized is not None
-    assert initialized["result"]["serverInfo"]["name"] == "blue-ice"
+    assert initialized["result"]["serverInfo"]["name"] == "frostgate"
     listed = await handle_request(settings, {"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
     assert listed is not None
     names = {tool["name"] for tool in listed["result"]["tools"]}
-    assert "blue_ice_get_capabilities" in names
-    assert "blue_ice_run_security_check" in names
+    assert "frostgate_get_capabilities" in names
+    assert "frostgate_run_security_check" in names
     assert "run_command" not in names
     assert "execute_shell" not in names
 
@@ -76,7 +76,7 @@ async def test_mcp_tools_boundaries_and_audit_are_safe(tmp_path: Path) -> None:
             "jsonrpc": "2.0",
             "id": 1,
             "method": "tools/call",
-            "params": {"name": "blue_ice_read_skill", "arguments": {"name": "demo-skill"}},
+            "params": {"name": "frostgate_read_skill", "arguments": {"name": "demo-skill"}},
         },
     )
     assert skill is not None
@@ -88,7 +88,7 @@ async def test_mcp_tools_boundaries_and_audit_are_safe(tmp_path: Path) -> None:
             "id": 2,
             "method": "tools/call",
             "params": {
-                "name": "blue_ice_check_project_path",
+                "name": "frostgate_check_project_path",
                 "arguments": {"path": "../secret"},
             },
         },
@@ -102,7 +102,7 @@ async def test_mcp_tools_boundaries_and_audit_are_safe(tmp_path: Path) -> None:
             "id": 3,
             "method": "tools/call",
             "params": {
-                "name": "blue_ice_check_project_path",
+                "name": "frostgate_check_project_path",
                 "arguments": {"path": ".env"},
             },
         },
@@ -115,7 +115,7 @@ async def test_mcp_tools_boundaries_and_audit_are_safe(tmp_path: Path) -> None:
             "jsonrpc": "2.0",
             "id": 4,
             "method": "tools/call",
-            "params": {"name": "blue_ice_read_audit", "arguments": {"limit": 20}},
+            "params": {"name": "frostgate_read_audit", "arguments": {"limit": 20}},
         },
     )
     assert listed is not None
@@ -138,7 +138,7 @@ async def test_mcp_read_skill_rejects_symlink_to_ignored_file(tmp_path: Path) ->
             "jsonrpc": "2.0",
             "id": 1,
             "method": "tools/call",
-            "params": {"name": "blue_ice_read_skill", "arguments": {"name": "leak"}},
+            "params": {"name": "frostgate_read_skill", "arguments": {"name": "leak"}},
         },
     )
     assert result is not None
@@ -160,7 +160,7 @@ async def test_mcp_path_check_rejects_privacyignored_symlink_name(tmp_path: Path
             "id": 1,
             "method": "tools/call",
             "params": {
-                "name": "blue_ice_check_project_path",
+                "name": "frostgate_check_project_path",
                 "arguments": {"path": ".env"},
             },
         },

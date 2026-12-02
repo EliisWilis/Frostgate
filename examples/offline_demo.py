@@ -1,4 +1,4 @@
-"""Run Blue Ice Project's request path without contacting an AI provider or the internet.
+"""Run Frostgate's request path without contacting an AI provider or the internet.
 
 The injected provider client returns synthetic model and chat responses. All HTTP
 requests from the demo client are routed through an in-process ASGI transport.
@@ -16,8 +16,8 @@ from typing import Any
 
 import httpx
 
-from aegis.app import create_app
-from aegis.config import Settings
+from frostgate.app import create_app
+from frostgate.config import Settings
 
 
 class SyntheticResponse:
@@ -56,7 +56,7 @@ class SyntheticProvider:
         self.calls.append(("POST", url, kwargs))
         return SyntheticResponse(
             {
-                "id": "chatcmpl-blue-ice-demo",
+                "id": "chatcmpl-frostgate-demo",
                 "object": "chat.completion",
                 "created": 1,
                 "model": "demo-chat",
@@ -67,7 +67,7 @@ class SyntheticProvider:
                             "role": "assistant",
                             "content": (
                                 "This reply is synthetic. The request passed through "
-                                "Blue Ice Project's local chat-completions route."
+                                "Frostgate's local chat-completions route."
                             ),
                         },
                         "finish_reason": "stop",
@@ -80,10 +80,10 @@ class SyntheticProvider:
 async def run_demo() -> list[str]:
     """Exercise auth, model listing, and chat with only temporary demo files."""
     output: list[str] = []
-    key_name = "AEGIS_GROQ_API_KEY"
+    key_name = "FROSTGATE_GROQ_API_KEY"
     previous_key = os.environ.get(key_name)
 
-    with tempfile.TemporaryDirectory(prefix="blue-ice-offline-demo-") as temporary:
+    with tempfile.TemporaryDirectory(prefix="frostgate-offline-demo-") as temporary:
         root = Path(temporary)
         token = secrets.token_urlsafe(40)
         token_path = root / "local-token"
@@ -104,7 +104,7 @@ async def run_demo() -> list[str]:
             require_local_auth=True,
             key_source="env",
             registry_checks=False,
-            llm_guard_enabled=False,
+            local_scan_enabled=False,
             custom_provider_urls=(),
             custom_models_urls=(),
             custom_responses_urls=(),
@@ -118,7 +118,7 @@ async def run_demo() -> list[str]:
             transport = httpx.ASGITransport(app=app)
             async with httpx.AsyncClient(
                 transport=transport,
-                base_url="http://blue-ice-demo",
+                base_url="http://frostgate-demo",
                 timeout=5.0,
             ) as client:
                 unauthenticated = await client.get("/v1/models")
@@ -158,7 +158,7 @@ async def run_demo() -> list[str]:
 
 
 def main() -> None:
-    print("Blue Ice Project offline demonstration")
+    print("Frostgate offline demonstration")
     print("Synthetic provider responses; no real API key or internet required.\n")
     for line in asyncio.run(run_demo()):
         print(line)

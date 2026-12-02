@@ -1,0 +1,75 @@
+name: Tool suggestion
+description: Propose a bounded tool for the Frostgate agent or MCP surface.
+title: "[tool] "
+labels: ["tool", "proposal"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use this form to propose a tool. Frostgate's default position is
+        read-only and fail-closed. Tools that execute commands, write files, or
+        reach the network need an explicit threat model and are not accepted by
+        default.
+  - type: input
+    id: tool-name
+    attributes:
+      label: Tool name
+      description: Lowercase, snake_case, for example `read_file`.
+      placeholder: read_file
+    validations:
+      required: true
+  - type: textarea
+    id: purpose
+    attributes:
+      label: Purpose
+      description: What should the tool do, and which concrete task needs it?
+    validations:
+      required: true
+  - type: textarea
+    id: inputs
+    attributes:
+      label: Inputs and output bounds
+      description: Argument schema plus byte, entry, match, and time limits.
+    validations:
+      required: true
+  - type: dropdown
+    id: effects
+    attributes:
+      label: Side effects
+      description: Select every effect the tool can have.
+      multiple: true
+      options:
+        - Read local files
+        - Write local files
+        - Delete local files
+        - Execute commands
+        - Access the network
+        - Change remote state
+        - No side effect
+    validations:
+      required: true
+  - type: textarea
+    id: containment
+    attributes:
+      label: Containment and refusal rules
+      description: Path rules, sensitive paths, symlinks, binary files, timeouts, and what is always refused.
+    validations:
+      required: true
+  - type: textarea
+    id: abuse
+    attributes:
+      label: Abuse cases
+      description: How could a malicious model, prompt, or file turn this tool into data loss or exfiltration?
+    validations:
+      required: true
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Proposal checks
+      options:
+        - label: The tool is read-only, or this proposal explains why a write/execute/network capability is unavoidable.
+          required: true
+        - label: The proposal includes bounded inputs and outputs.
+          required: true
+        - label: The proposal includes audit metadata that does not store file contents or secrets.
+          required: true

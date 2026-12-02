@@ -6,8 +6,8 @@ from pathlib import Path
 import httpx
 import pytest
 
-from aegis.app import create_app
-from aegis.config import Settings
+from frostgate.app import create_app
+from frostgate.config import Settings
 
 
 class ProviderResponse:
@@ -60,7 +60,7 @@ async def a2a_settings(tmp_path: Path) -> Settings:
         require_local_auth=True,
         key_source="env",
         registry_checks=False,
-        llm_guard_enabled=False,
+        local_scan_enabled=False,
         custom_provider_urls=(),
         custom_models_urls=(),
         custom_responses_urls=(),
@@ -79,7 +79,7 @@ async def test_a2a_agent_card_uses_cli_base_url_and_disables_unimplemented_capab
 
     assert response.status_code == 200
     card = response.json()
-    assert card["name"] == "Blue Ice Project"
+    assert card["name"] == "Frostgate"
     assert card["supportedInterfaces"][0]["url"] == "http://127.0.0.1:9081/a2a"
     assert card["capabilities"]["streaming"] is False
     assert card["capabilities"]["pushNotifications"] is False
@@ -104,7 +104,7 @@ async def test_a2a_auth_covers_rpc_path_and_trailing_slash_before_dispatch(a2a_s
 async def test_a2a_jsonrpc_delegates_text_through_gateway_and_keeps_credentials_separate(
     a2a_settings, monkeypatch
 ):
-    monkeypatch.setenv("AEGIS_GROQ_API_KEY", "upstream-groq-key")
+    monkeypatch.setenv("FROSTGATE_GROQ_API_KEY", "upstream-groq-key")
     local_token = a2a_settings.token_path.read_text(encoding="ascii").strip()
     provider = Provider()
     app = create_app(a2a_settings, http_client=provider)
@@ -152,10 +152,10 @@ async def test_cli_start_advertises_selected_loopback_port(
 ):
     import uvicorn
 
-    from aegis.cli import start_command
+    from frostgate.cli import start_command
 
     captured = {}
-    monkeypatch.setattr("aegis.cli.load_settings", lambda _config: a2a_settings)
+    monkeypatch.setattr("frostgate.cli.load_settings", lambda _config: a2a_settings)
     monkeypatch.setattr(
         uvicorn,
         "run",

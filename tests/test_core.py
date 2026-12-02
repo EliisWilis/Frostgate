@@ -6,8 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from aegis.audit import append_event, read_events
-from aegis.config import (
+from frostgate.audit import append_event, read_events
+from frostgate.config import (
     ConfigurationError,
     default_config,
     load_settings,
@@ -15,12 +15,12 @@ from aegis.config import (
     validate_custom_provider,
     validate_custom_responses_provider,
 )
-from aegis.egress.egress_firewall import inspect_output
-from aegis.egress.reconstructor import reconstruct
-from aegis.egress.slopsquat_guard import check_packages
-from aegis.ingress.blast_radius import inspect_messages
-from aegis.ingress.secret_redactor import SessionVault, redact_text, restore_text
-from aegis.routing.privacy_router import (
+from frostgate.egress.egress_firewall import inspect_output
+from frostgate.egress.reconstructor import reconstruct
+from frostgate.egress.slopsquat_guard import check_packages
+from frostgate.ingress.blast_radius import inspect_messages
+from frostgate.ingress.secret_redactor import SessionVault, redact_text, restore_text
+from frostgate.routing.privacy_router import (
     ProviderRequestError,
     _validate_custom_responses_endpoint,
     forward_chat,
@@ -70,10 +70,10 @@ def test_path_inspection_decodes_traversal_before_project_root_check(tmp_path: P
 
 def test_reconstruction_uses_exact_reverse_mapping():
     output, counts = reconstruct(
-        "Call fn_a1 with __AEGIS_SEC_001__ and remove aegis-canary-v1.fake",
-        vault={"__AEGIS_SEC_001__": "secret-value"},
+        "Call fn_a1 with __FROSTGATE_SEC_001__ and remove frostgate-canary-v1.fake",
+        vault={"__FROSTGATE_SEC_001__": "secret-value"},
         identifier_map={"fn_a1": "customer_lookup"},
-        canaries=["aegis-canary-v1.fake"],
+        canaries=["frostgate-canary-v1.fake"],
     )
     assert output == "Call customer_lookup with secret-value and remove "
     assert counts == {"vault_restored": 1, "identifiers_restored": 1, "canaries_removed": 1}
@@ -88,11 +88,50 @@ def test_egress_firewall_blocks_unapproved_remote_url_and_destructive_shell():
 
 
 @pytest.mark.asyncio
+async def test_package_guard_uses_sqlite_cache_between_calls(tmp_path: Path):
+    class _Response:
+        status_code = 200
+
+        def json(self):
+            return {"info": {"upload_time": "2015-01-01T00:00:00"}}
+
+    class _Client:
+        def __init__(self):
+            self.calls = 0
+
+        async def get(self, *_args, **_kwargs):
+            self.calls += 1
+            return _Response()
+
+    client = _Client()
+    cache = tmp_path / "registry-cache.sqlite"
+    first = await check_packages("pip install example-package", client=client, cache=cache)
+    second = await check_packages("pip install example-package", client=client, cache=cache)
+    assert first == []
+    assert second == []
+    assert client.calls == 1
+    assert cache.exists()
+
+
+def test_default_registry_cache_path_is_configured(tmp_path: Path):
+    import yaml
+
+    config = default_config(tmp_path)
+    assert config["registry_cache_path"] == str(tmp_path / ".frostgate" / "registry-cache.sqlite")
+    config["project_root"] = str(tmp_path)
+    config["registry_cache_path"] = None
+    config_path = tmp_path / "config.yaml"
+    config_path.write_text(yaml.safe_dump(config), encoding="utf-8")
+    settings = load_settings(config_path)
+    assert settings.registry_cache_path is None
+
+
+@pytest.mark.asyncio
 async def test_package_guard_surfaces_unexpected_registry_exception(monkeypatch):
     async def explode(*_args, **_kwargs):
         raise RuntimeError("synthetic registry checker error")
 
-    monkeypatch.setattr("aegis.egress.slopsquat_guard._check_one", explode)
+    monkeypatch.setattr("frostgate.egress.slopsquat_guard._check_one", explode)
     findings = await check_packages("pip install example-package")
 
     assert findings == [
@@ -144,7 +183,7 @@ async def test_custom_responses_runtime_rejects_private_dns(monkeypatch: pytest.
     def private_records(*args, **kwargs):
         return [(0, 0, 0, "", ("127.0.0.1", 443))]
 
-    monkeypatch.setattr("aegis.routing.privacy_router.socket.getaddrinfo", private_records)
+    monkeypatch.setattr("frostgate.routing.privacy_router.socket.getaddrinfo", private_records)
     with pytest.raises(ValueError, match="DNS validation failed"):
         await _validate_custom_responses_endpoint("https://api.vendor.example/v1/responses")
 
@@ -153,7 +192,7 @@ async def test_custom_responses_runtime_rejects_private_dns(monkeypatch: pytest.
 async def test_custom_responses_runtime_rejects_empty_dns_results(
     monkeypatch: pytest.MonkeyPatch,
 ):
-    monkeypatch.setattr("aegis.routing.privacy_router.socket.getaddrinfo", lambda *a, **k: [])
+    monkeypatch.setattr("frostgate.routing.privacy_router.socket.getaddrinfo", lambda *a, **k: [])
     with pytest.raises(ValueError, match="DNS validation failed"):
         await _validate_custom_responses_endpoint("https://api.vendor.example/v1/responses")
 
@@ -192,16 +231,16 @@ def test_settings_use_only_provider_specific_environment_keys(
 
     config_path.write_text(yaml.safe_dump(config), encoding="utf-8")
     settings = load_settings(config_path)
-    monkeypatch.setenv("AEGIS_API_KEY", "wrong-global-key")
-    monkeypatch.delenv("AEGIS_OPENROUTER_API_KEY", raising=False)
+    monkeypatch.setenv("FROSTGATE_API_KEY", "wrong-global-key")
+    monkeypatch.delenv("FROSTGATE_OPENROUTER_API_KEY", raising=False)
     assert resolve_provider_key(settings) is None
-    monkeypatch.setenv("AEGIS_OPENROUTER_API_KEY", "right-provider-key")
+    monkeypatch.setenv("FROSTGATE_OPENROUTER_API_KEY", "right-provider-key")
     assert resolve_provider_key(settings) == "right-provider-key"
     config["provider"] = "openai"
     config["model"] = "test-model"
     config_path.write_text(yaml.safe_dump(config), encoding="utf-8")
     openai_settings = load_settings(config_path)
-    monkeypatch.setenv("AEGIS_OPENAI_API_KEY", "openai-provider-key")
+    monkeypatch.setenv("FROSTGATE_OPENAI_API_KEY", "openai-provider-key")
     assert resolve_provider_key(openai_settings) == "openai-provider-key"
 
 
@@ -401,7 +440,7 @@ def test_audit_reader_rejects_unhashable_event_metadata(tmp_path: Path):
 def test_provider_list_includes_openai(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
     import yaml
 
-    from aegis.cli import provider_list
+    from frostgate.cli import provider_list
 
     values = default_config(tmp_path)
     values["provider"] = "openai"
@@ -417,9 +456,9 @@ def test_provider_list_includes_openai(tmp_path: Path, capsys: pytest.CaptureFix
 def test_cli_help_is_plain_text(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ):
-    from aegis.cli import main
+    from frostgate.cli import main
 
-    monkeypatch.setattr("sys.argv", ["blue-ice", "--help"])
+    monkeypatch.setattr("sys.argv", ["frostgate", "--help"])
     main()
     output = capsys.readouterr().out
     assert "Commands:" in output
@@ -429,12 +468,12 @@ def test_cli_help_is_plain_text(
 def test_cli_subcommand_help_is_plain_text(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ):
-    from aegis.cli import main
+    from frostgate.cli import main
 
-    monkeypatch.setattr("sys.argv", ["blue-ice", "provider", "add", "--help"])
+    monkeypatch.setattr("sys.argv", ["frostgate", "provider", "add", "--help"])
     main()
     output = capsys.readouterr().out
-    assert output.startswith("Usage: blue-ice provider add")
+    assert output.startswith("Usage: frostgate provider add")
     assert "--responses-url URL" in output
     assert "╭" not in output and "│" not in output and "╰" not in output
 
@@ -455,9 +494,9 @@ def test_native_protocol_flags_default_off_and_provider_credentials_are_isolated
     assert settings.mcp_enabled is False
     assert settings.a2a_enabled is False
 
-    monkeypatch.setenv("AEGIS_ANTHROPIC_API_KEY", "anthropic-only-key")
-    monkeypatch.setenv("AEGIS_GOOGLE_API_KEY", "google-only-key")
-    monkeypatch.setenv("AEGIS_OPENROUTER_API_KEY", "configured-provider-key")
+    monkeypatch.setenv("FROSTGATE_ANTHROPIC_API_KEY", "anthropic-only-key")
+    monkeypatch.setenv("FROSTGATE_GOOGLE_API_KEY", "google-only-key")
+    monkeypatch.setenv("FROSTGATE_OPENROUTER_API_KEY", "configured-provider-key")
     assert resolve_provider_key(settings, "anthropic") == "anthropic-only-key"
     assert resolve_provider_key(settings, "google") == "google-only-key"
     assert resolve_provider_key(settings) == "configured-provider-key"
@@ -476,3 +515,140 @@ def test_native_protocol_flags_default_off_and_provider_credentials_are_isolated
     assert enabled.native_gemini_enabled is True
     assert enabled.mcp_enabled is True
     assert enabled.a2a_enabled is True
+
+
+def test_traffic_jitter_defaults_off_and_loads(tmp_path: Path):
+    import yaml
+
+    config = default_config(tmp_path)
+    config["project_root"] = str(tmp_path)
+    config_path = tmp_path / "config.yaml"
+    config_path.write_text(yaml.safe_dump(config), encoding="utf-8")
+    settings = load_settings(config_path)
+    assert settings.traffic_jitter_enabled is False
+    assert settings.traffic_jitter_min_ms == 0
+    assert settings.traffic_jitter_max_ms == 0
+
+    config.update(
+        {
+            "traffic_jitter_enabled": True,
+            "traffic_jitter_min_ms": 25,
+            "traffic_jitter_max_ms": 75,
+        }
+    )
+    config_path.write_text(yaml.safe_dump(config), encoding="utf-8")
+    enabled = load_settings(config_path)
+    assert enabled.traffic_jitter_enabled is True
+    assert (enabled.traffic_jitter_min_ms, enabled.traffic_jitter_max_ms) == (25, 75)
+
+
+@pytest.mark.parametrize(
+    "update",
+    [
+        {"traffic_jitter_min_ms": -1},
+        {"traffic_jitter_max_ms": 2001},
+        {"traffic_jitter_min_ms": 100, "traffic_jitter_max_ms": 50},
+        {"traffic_jitter_enabled": "yes"},
+    ],
+)
+def test_traffic_jitter_config_is_validated(tmp_path: Path, update):
+    import yaml
+
+    config = default_config(tmp_path)
+    config["project_root"] = str(tmp_path)
+    config.update(update)
+    config_path = tmp_path / "config.yaml"
+    config_path.write_text(yaml.safe_dump(config), encoding="utf-8")
+    with pytest.raises(ConfigurationError, match="traffic_jitter"):
+        load_settings(config_path)
+
+
+def test_ast_anonymize_config_loads_and_validates(tmp_path: Path):
+    import yaml
+
+    config = default_config(tmp_path)
+    config["project_root"] = str(tmp_path)
+    config.update(
+        {
+            "ast_anonymize_enabled": True,
+            "ast_anonymize_identifiers": {"secret_name": "masked_name"},
+        }
+    )
+    config_path = tmp_path / "config.yaml"
+    config_path.write_text(yaml.safe_dump(config), encoding="utf-8")
+    settings = load_settings(config_path)
+    assert settings.ast_anonymize_enabled is True
+    assert settings.ast_anonymize_identifiers == (("secret_name", "masked_name"),)
+
+    config["ast_anonymize_identifiers"] = {"": "masked_name"}
+    config_path.write_text(yaml.safe_dump(config), encoding="utf-8")
+    with pytest.raises(ConfigurationError, match="ast_anonymize_identifiers"):
+        load_settings(config_path)
+
+    config["ast_anonymize_enabled"] = "yes"
+    config["ast_anonymize_identifiers"] = {"secret_name": "masked_name"}
+    config_path.write_text(yaml.safe_dump(config), encoding="utf-8")
+    with pytest.raises(ConfigurationError, match="ast_anonymize_enabled"):
+        load_settings(config_path)
+
+
+def test_hybrid_summarize_config_loads_and_validates(tmp_path: Path):
+    import yaml
+
+    config = default_config(tmp_path)
+    config["project_root"] = str(tmp_path)
+    config.update(
+        {
+            "hybrid_summarize_enabled": True,
+            "hybrid_summarize_model": "llama3.1",
+            "hybrid_summarize_min_chars": 8000,
+        }
+    )
+    config_path = tmp_path / "config.yaml"
+    config_path.write_text(yaml.safe_dump(config), encoding="utf-8")
+    settings = load_settings(config_path)
+    assert settings.hybrid_summarize_enabled is True
+    assert settings.hybrid_summarize_model == "llama3.1"
+    assert settings.hybrid_summarize_min_chars == 8000
+
+    config["hybrid_summarize_min_chars"] = 100
+    config_path.write_text(yaml.safe_dump(config), encoding="utf-8")
+    with pytest.raises(ConfigurationError, match="hybrid_summarize_min_chars"):
+        load_settings(config_path)
+
+    config["hybrid_summarize_min_chars"] = 8000
+    config["hybrid_summarize_model"] = ""
+    config_path.write_text(yaml.safe_dump(config), encoding="utf-8")
+    with pytest.raises(ConfigurationError, match="hybrid_summarize_model"):
+        load_settings(config_path)
+
+
+def test_agentic_config_loads_and_validates(tmp_path: Path):
+    import yaml
+
+    config = default_config(tmp_path)
+    config["project_root"] = str(tmp_path)
+    config.update(
+        {
+            "agentic_enabled": True,
+            "agentic_max_steps": 4,
+            "agentic_max_file_bytes": 4096,
+        }
+    )
+    config_path = tmp_path / "config.yaml"
+    config_path.write_text(yaml.safe_dump(config), encoding="utf-8")
+    settings = load_settings(config_path)
+    assert settings.agentic_enabled is True
+    assert settings.agentic_max_steps == 4
+    assert settings.agentic_max_file_bytes == 4096
+
+    config["agentic_max_steps"] = 0
+    config_path.write_text(yaml.safe_dump(config), encoding="utf-8")
+    with pytest.raises(ConfigurationError, match="agentic_max_steps"):
+        load_settings(config_path)
+
+    config["agentic_max_steps"] = 4
+    config["agentic_max_file_bytes"] = 1024 * 1024 * 1024
+    config_path.write_text(yaml.safe_dump(config), encoding="utf-8")
+    with pytest.raises(ConfigurationError, match="agentic_max_file_bytes"):
+        load_settings(config_path)
