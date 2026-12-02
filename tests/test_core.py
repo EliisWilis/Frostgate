@@ -621,3 +621,34 @@ def test_hybrid_summarize_config_loads_and_validates(tmp_path: Path):
     config_path.write_text(yaml.safe_dump(config), encoding="utf-8")
     with pytest.raises(ConfigurationError, match="hybrid_summarize_model"):
         load_settings(config_path)
+
+
+def test_agentic_config_loads_and_validates(tmp_path: Path):
+    import yaml
+
+    config = default_config(tmp_path)
+    config["project_root"] = str(tmp_path)
+    config.update(
+        {
+            "agentic_enabled": True,
+            "agentic_max_steps": 4,
+            "agentic_max_file_bytes": 4096,
+        }
+    )
+    config_path = tmp_path / "config.yaml"
+    config_path.write_text(yaml.safe_dump(config), encoding="utf-8")
+    settings = load_settings(config_path)
+    assert settings.agentic_enabled is True
+    assert settings.agentic_max_steps == 4
+    assert settings.agentic_max_file_bytes == 4096
+
+    config["agentic_max_steps"] = 0
+    config_path.write_text(yaml.safe_dump(config), encoding="utf-8")
+    with pytest.raises(ConfigurationError, match="agentic_max_steps"):
+        load_settings(config_path)
+
+    config["agentic_max_steps"] = 4
+    config["agentic_max_file_bytes"] = 1024 * 1024 * 1024
+    config_path.write_text(yaml.safe_dump(config), encoding="utf-8")
+    with pytest.raises(ConfigurationError, match="agentic_max_file_bytes"):
+        load_settings(config_path)

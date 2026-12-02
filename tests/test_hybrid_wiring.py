@@ -127,9 +127,7 @@ async def test_summarizer_replaces_long_prompt(settings, monkeypatch):
         {"model": "test", "messages": [{"role": "user", "content": long_text}]},
     )
     assert response.status_code == 200
-    sent = json.dumps(
-        next(payload for url, payload in provider.calls if url != _OLLAMA_URL)
-    )
+    sent = json.dumps(next(payload for url, payload in provider.calls if url != _OLLAMA_URL))
     assert "short summary of the long prompt" in sent
     assert "word word" not in sent
     audit = json.loads(settings.audit_path.read_text(encoding="utf-8").splitlines()[0])
@@ -156,5 +154,37 @@ async def test_summarizer_keeps_short_prompt(settings, monkeypatch):
     assert response.status_code == 200
     sent = json.dumps(provider.calls[0][1])
     assert "short hello" in sent
+    audit = json.loads(settings.audit_path.read_text(encoding="utf-8").splitlines()[0])
+    assert audit["counts"].get("messages_summarized", 0) == 0
+
+
+@pytest.mark.asyncio
+async def test_summarizer_does_not_replace_tool_output(settings, monkeypatch):
+    from dataclasses import replace
+
+    monkeypatch.setenv("FROSTGATE_GROQ_API_KEY", "groq-test-key")
+    settings = replace(
+        settings,
+        hybrid_summarize_enabled=True,
+        hybrid_summarize_min_chars=500,
+    )
+    provider = _FakeProvider()
+    app = create_app(settings, http_client=provider)
+    app.state.http_client = provider
+    long_tool_output = "word " * 1000
+    response = await _chat(
+        app,
+        {
+            "model": "test",
+            "messages": [
+                {"role": "user", "content": "short"},
+                {"role": "tool", "tool_call_id": "call_1", "content": long_tool_output},
+            ],
+        },
+    )
+    assert response.status_code == 200
+    sent = json.dumps(next(payload for url, payload in provider.calls if url != _OLLAMA_URL))
+    assert "word word" in sent
+    assert any(url == _OLLAMA_URL for url, _ in provider.calls) is False
     audit = json.loads(settings.audit_path.read_text(encoding="utf-8").splitlines()[0])
     assert audit["counts"].get("messages_summarized", 0) == 0

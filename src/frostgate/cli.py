@@ -8,6 +8,7 @@ import os
 import secrets
 import sys
 import tempfile
+from dataclasses import fields
 from pathlib import Path
 
 import typer
@@ -46,7 +47,9 @@ git_app = typer.Typer(
     add_completion=False, no_args_is_help=True, help="Scan local Git diffs for secrets"
 )
 snapshot_app = typer.Typer(
-    add_completion=False, no_args_is_help=True, help="Create, list, or roll back workspace snapshots"
+    add_completion=False,
+    no_args_is_help=True,
+    help="Create, list, or roll back workspace snapshots",
 )
 provenance_app = typer.Typer(
     add_completion=False, no_args_is_help=True, help="Manage output-provenance signing keys"
@@ -54,11 +57,15 @@ provenance_app = typer.Typer(
 honey_token_app = typer.Typer(
     add_completion=False, no_args_is_help=True, help="Manage synthetic honey-token canary keys"
 )
+config_app = typer.Typer(
+    add_completion=False, no_args_is_help=True, help="Inspect or update local policy settings"
+)
 app.add_typer(provider_app, name="provider")
 app.add_typer(git_app, name="git")
 app.add_typer(snapshot_app, name="snapshot")
 app.add_typer(provenance_app, name="provenance")
 app.add_typer(honey_token_app, name="honey-token")
+app.add_typer(config_app, name="config")
 
 
 def _read_writable_config(path: Path) -> dict[str, object]:
@@ -342,6 +349,7 @@ def doctor_command(
     report.append("native_gemini=" + _safe_bool(settings.native_gemini_enabled))
     report.append("mcp=" + _safe_bool(settings.mcp_enabled))
     report.append("a2a=" + _safe_bool(settings.a2a_enabled))
+    report.append("agentic=" + _safe_bool(settings.agentic_enabled))
     report.append("audit_events=" + str(len(read_events(settings.audit_path, limit=500))))
     # Egress firewall self-check on fixed, non-secret fixtures.
     self_check = bool(
@@ -349,6 +357,120 @@ def doctor_command(
     )
     report.append("egress_self_check=" + ("pass" if self_check else "fail"))
     typer.echo("\n".join(report))
+
+
+def _effective_settings_values(config_path: Path | None) -> dict[str, object]:
+    settings = load_settings(config_path)
+    values: dict[str, object] = {}
+    for item in fields(settings):
+        value = getattr(settings, item.name)
+        if isinstance(value, Path):
+            value = str(value)
+        elif isinstance(value, tuple):
+            value = [list(part) if isinstance(part, tuple) else part for part in value]
+        values[item.name] = value
+    return values
+
+
+def _format_setting(value: object, *, key: str | None = None) -> str:
+    if isinstance(value, str):
+        return f"{key}: {value}" if key else value
+    rendered = yaml.safe_dump(value, sort_keys=False).strip()
+    if rendered.endswith("..."):
+        rendered = rendered[:-3].strip()
+    return f"{key}: {rendered}" if key else rendered
+
+
+def _validate_config_candidate(target: Path, raw: dict[str, object]) -> None:
+    target = target.expanduser()
+    target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    descriptor, temporary_name = tempfile.mkstemp(
+        prefix=target.name + ".", suffix=".tmp", dir=target.parent
+    )
+    temporary = Path(temporary_name)
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as output:
+            yaml.safe_dump(raw, output, sort_keys=False)
+            output.flush()
+            os.fsync(output.fileno())
+        load_settings(temporary)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+@config_app.command("list")
+def config_list(
+    config: Path | None = typer.Option(None, "--config", help="Configuration YAML path"),
+) -> None:
+    """Print effective policy settings as YAML; never provider credentials."""
+    try:
+        values = _effective_settings_values(config)
+    except ConfigurationError as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(2)
+    typer.echo(yaml.safe_dump(values, sort_keys=False), nl=False)
+
+
+@config_app.command("get")
+def config_get(
+    key: str = typer.Argument(..., help="Setting name, for example provider or agentic_enabled"),
+    config: Path | None = typer.Option(None, "--config", help="Configuration YAML path"),
+) -> None:
+    """Print one effective setting as YAML."""
+    try:
+        values = _effective_settings_values(config)
+    except ConfigurationError as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(2)
+    if key not in values:
+        typer.echo("Unknown setting name.", err=True)
+        raise typer.Exit(2)
+    typer.echo(_format_setting(values[key]))
+
+
+@config_app.command("set")
+def config_set(
+    key: str = typer.Argument(..., help="Setting name to update"),
+    value: str = typer.Argument(..., help="New value parsed as YAML"),
+    config: Path | None = typer.Option(None, "--config", help="Configuration YAML path"),
+) -> None:
+    """Validate and persist one policy setting."""
+    path = config or (Path.home() / ".frostgate" / "config.yaml")
+    try:
+        raw = _read_writable_config(path)
+        allowed = set(default_config().keys())
+        if key not in allowed:
+            raise ConfigurationError("Unknown setting name.")
+        parsed = yaml.safe_load(value)
+        candidate = {**raw, key: parsed}
+        _validate_config_candidate(path, candidate)
+        _write_private_config(path, candidate)
+    except ConfigurationError as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(2)
+    typer.echo(_format_setting(parsed, key=key))
+
+
+@config_app.command("unset")
+def config_unset(
+    key: str = typer.Argument(..., help="Setting name to remove and revert to its default"),
+    config: Path | None = typer.Option(None, "--config", help="Configuration YAML path"),
+) -> None:
+    """Remove one policy setting so its default applies."""
+    path = config or (Path.home() / ".frostgate" / "config.yaml")
+    try:
+        raw = _read_writable_config(path)
+        allowed = set(default_config().keys())
+        if key not in allowed:
+            raise ConfigurationError("Unknown setting name.")
+        candidate = dict(raw)
+        candidate.pop(key, None)
+        _validate_config_candidate(path, candidate)
+        _write_private_config(path, candidate)
+    except ConfigurationError as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(2)
+    typer.echo(f"{key} reverted to its default.")
 
 
 @provider_app.command("add")
@@ -696,6 +818,7 @@ def main() -> None:
         typer.echo("  mcp         Serve read-only MCP tools over STDIO")
         typer.echo("  audit       Show metadata-only audit events")
         typer.echo("  doctor      Print a metadata-only diagnostic report")
+        typer.echo("  config      Inspect or update local policy settings")
         typer.echo("  provider    Manage explicitly configured AI providers")
         typer.echo("  git         Scan local Git diffs for secrets")
         typer.echo("  snapshot    Create, list, or roll back workspace snapshots")

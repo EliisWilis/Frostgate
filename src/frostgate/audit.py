@@ -49,6 +49,9 @@ def append_event(
         "a2a_request",
         "a2a_blocked",
         "a2a_error",
+        "agent_request",
+        "agent_blocked",
+        "agent_error",
     }
     safe_outcomes = {"allowed", "blocked", "error"}
     safe_providers = {"openrouter", "groq", "google", "cerebras", "ollama", "none"}
@@ -72,6 +75,11 @@ def append_event(
                 "injection_removed",
                 "encoded_secret_findings",
                 "messages_summarized",
+                "agent_steps",
+                "agent_tool_calls",
+                "agent_blocked_tools",
+                "input_chars",
+                "output_chars",
             }
             and type(value) is int
             and 0 <= value <= 1_000_000
@@ -189,6 +197,9 @@ def read_events(path: Path, limit: int = 50) -> list[dict[str, Any]]:
             "a2a_request",
             "a2a_blocked",
             "a2a_error",
+            "agent_request",
+            "agent_blocked",
+            "agent_error",
         }:
             continue
         outcome = row.get("outcome")
@@ -222,6 +233,11 @@ def read_events(path: Path, limit: int = 50) -> list[dict[str, Any]]:
                 "injection_removed",
                 "encoded_secret_findings",
                 "messages_summarized",
+                "agent_steps",
+                "agent_tool_calls",
+                "agent_blocked_tools",
+                "input_chars",
+                "output_chars",
             }
             and type(value) is int
             and 0 <= value <= 1_000_000

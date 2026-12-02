@@ -1,0 +1,81 @@
+name: Skill suggestion
+description: Propose a new Frostgate skill or a change to an existing one.
+title: "[skill] "
+labels: ["skill", "proposal"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use this form to propose a skill for Frostgate. External hunting or
+        vendor skills must not be copied into this repository without a license
+        and provenance review. A skill proposal is not an approval to vendor
+        third-party content.
+  - type: input
+    id: skill-name
+    attributes:
+      label: Skill name
+      description: Lowercase, hyphenated, for example `repo-review`.
+      placeholder: repo-review
+    validations:
+      required: true
+  - type: textarea
+    id: purpose
+    attributes:
+      label: Purpose
+      description: What task should this skill help with, and when should it trigger?
+    validations:
+      required: true
+  - type: textarea
+    id: workflow
+    attributes:
+      label: Proposed workflow
+      description: Key steps, inputs, outputs, and stop conditions.
+    validations:
+      required: true
+  - type: input
+    id: source
+    attributes:
+      label: Source or inspiration
+      description: Link to a public source, or write `original`.
+      placeholder: https://example.com/... or original
+    validations:
+      required: true
+  - type: input
+    id: license
+    attributes:
+      label: License and provenance
+      description: License of any source material. Write `original` when no external content is used.
+      placeholder: MIT / Apache-2.0 / original
+    validations:
+      required: true
+  - type: dropdown
+    id: permissions
+    attributes:
+      label: Required capabilities
+      description: Select every capability the skill needs. Read-only is strongly preferred.
+      multiple: true
+      options:
+        - Read project files
+        - Write project files
+        - Run local commands
+        - Access the network
+        - Call an LLM provider
+        - No special capability
+    validations:
+      required: true
+  - type: textarea
+    id: safety
+    attributes:
+      label: Safety and failure behavior
+      description: How should the skill fail closed? What must it never do?
+    validations:
+      required: true
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Proposal checks
+      options:
+        - label: This proposal does not copy third-party text without a compatible license.
+          required: true
+        - label: I have described the narrowest permissions needed.
+          required: true

@@ -47,6 +47,10 @@ native_anthropic_enabled: false
 native_gemini_enabled: false
 mcp_enabled: false
 a2a_enabled: false
+# Opt-in read-only agent loop. No shell, file writes, or network tools.
+agentic_enabled: false
+agentic_max_steps: 6
+agentic_max_file_bytes: 200000
 custom_providers:
   # Custom providers must be trusted HTTPS OpenAI-compatible endpoints.
   # Keys are supplied separately, e.g. FROSTGATE_CUSTOM_VENDORX_API_KEY.

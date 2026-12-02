@@ -68,6 +68,9 @@ class Settings:
     native_gemini_enabled: bool = False
     mcp_enabled: bool = False
     a2a_enabled: bool = False
+    agentic_enabled: bool = False
+    agentic_max_steps: int = 6
+    agentic_max_file_bytes: int = 200_000
     injection_guard_enabled: bool = True
     encoded_secret_check_enabled: bool = True
     provenance_signing_enabled: bool = False
@@ -102,6 +105,9 @@ def default_config(home: Path | None = None) -> dict[str, Any]:
         "native_gemini_enabled": False,
         "mcp_enabled": False,
         "a2a_enabled": False,
+        "agentic_enabled": False,
+        "agentic_max_steps": 6,
+        "agentic_max_file_bytes": 200_000,
         "injection_guard_enabled": True,
         "encoded_secret_check_enabled": True,
         "provenance_signing_enabled": False,
@@ -334,6 +340,7 @@ def load_settings(config_path: str | os.PathLike[str] | None = None) -> Settings
         "native_gemini_enabled",
         "mcp_enabled",
         "a2a_enabled",
+        "agentic_enabled",
         "injection_guard_enabled",
         "encoded_secret_check_enabled",
         "provenance_signing_enabled",
@@ -344,6 +351,13 @@ def load_settings(config_path: str | os.PathLike[str] | None = None) -> Settings
     ):
         if type(merged[key]) is not bool:
             raise ConfigurationError(f"{key} must be true or false")
+    if type(merged["agentic_max_steps"]) is not int or not 1 <= merged["agentic_max_steps"] <= 32:
+        raise ConfigurationError("agentic_max_steps must be between 1 and 32")
+    if (
+        type(merged["agentic_max_file_bytes"]) is not int
+        or not 1_024 <= merged["agentic_max_file_bytes"] <= 5_000_000
+    ):
+        raise ConfigurationError("agentic_max_file_bytes must be between 1024 and 5000000")
     if (
         not isinstance(merged["hybrid_summarize_model"], str)
         or not merged["hybrid_summarize_model"].strip()
@@ -423,6 +437,9 @@ def load_settings(config_path: str | os.PathLike[str] | None = None) -> Settings
         native_gemini_enabled=merged["native_gemini_enabled"],
         mcp_enabled=merged["mcp_enabled"],
         a2a_enabled=merged["a2a_enabled"],
+        agentic_enabled=merged["agentic_enabled"],
+        agentic_max_steps=merged["agentic_max_steps"],
+        agentic_max_file_bytes=merged["agentic_max_file_bytes"],
         injection_guard_enabled=merged["injection_guard_enabled"],
         encoded_secret_check_enabled=merged["encoded_secret_check_enabled"],
         provenance_signing_enabled=merged["provenance_signing_enabled"],

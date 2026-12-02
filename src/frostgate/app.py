@@ -15,6 +15,7 @@ from typing import Any
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 
+from frostgate.agent import run_agent_loop
 from frostgate.audit import append_event
 from frostgate.config import Settings, read_local_token, resolve_provider_key
 from frostgate.egress.egress_firewall import (
@@ -98,7 +99,13 @@ class RequestSizeLimitMiddleware:
             or scope.get("method") != "POST"
             or not (
                 scope.get("path")
-                in {"/mcp", "/v1/chat/completions", "/v1/responses", "/v1/messages"}
+                in {
+                    "/mcp",
+                    "/v1/chat/completions",
+                    "/v1/responses",
+                    "/v1/messages",
+                    "/v1/frostgate/agent",
+                }
                 or str(scope.get("path", "")).startswith("/v1beta/models/")
             )
         ):
@@ -491,9 +498,7 @@ def create_app(
     async def maybe_canary() -> str | None:
         if honey_token_key is None:
             return None
-        return await generate_canary(
-            honey_token_key, enabled=True, provider=settings.provider
-        )
+        return await generate_canary(honey_token_key, enabled=True, provider=settings.provider)
 
     def _record_observation(status_code: int, latency_ms: float) -> None:
         """Record one caller-observed provider result for radar observability.
@@ -518,7 +523,11 @@ def create_app(
         if not isinstance(messages, list) or not messages:
             return 0
         for message in reversed(messages):
-            if isinstance(message, dict) and isinstance(message.get("content"), str):
+            if (
+                isinstance(message, dict)
+                and message.get("role") == "user"
+                and isinstance(message.get("content"), str)
+            ):
                 content = message["content"]
                 if len(content) < settings.hybrid_summarize_min_chars:
                     break
@@ -540,9 +549,7 @@ def create_app(
         if provenance_key is None:
             return {}
         signature = (
-            sign_bytes(raw, provenance_key)
-            if raw is not None
-            else sign_json(body, provenance_key)
+            sign_bytes(raw, provenance_key) if raw is not None else sign_json(body, provenance_key)
         )
         return provenance_header(signature, provenance_key)
 
@@ -820,6 +827,16 @@ def create_app(
                         "enabled": settings.ast_anonymize_enabled,
                         "fenced_code_only": True,
                     },
+                    "agentic": {
+                        "enabled": settings.agentic_enabled,
+                        "mode": "read_only",
+                        "tools": ["read_file", "list_dir", "search_text"],
+                        "max_steps": settings.agentic_max_steps,
+                        "max_file_bytes": settings.agentic_max_file_bytes,
+                        "write_access": False,
+                        "command_execution": False,
+                        "network_access": False,
+                    },
                     "hybrid_summarizer": {
                         "enabled": settings.hybrid_summarize_enabled,
                         "loopback_only": True,
@@ -838,6 +855,102 @@ def create_app(
                     "sse_frame_inspection": True,
                     "metadata_only_audit": True,
                 },
+            }
+        )
+
+    @app.post("/v1/frostgate/agent")
+    async def agent(request: Request) -> Response:
+        """Run the opt-in, bounded, read-only agent loop."""
+        if not settings.agentic_enabled:
+            return JSONResponse(status_code=404, content={"detail": "Not Found"})
+        denied = await require_local_auth(request)
+        if denied:
+            return denied
+        try:
+            payload = await request.json()
+        except Exception:
+            return JSONResponse(
+                status_code=400,
+                content={"error": {"type": "invalid_request", "message": "Invalid JSON body"}},
+            )
+        if not isinstance(payload, dict) or not isinstance(payload.get("input"), str):
+            return JSONResponse(
+                status_code=400,
+                content={
+                    "error": {
+                        "type": "invalid_request",
+                        "message": "Body must be an object with a string 'input' field",
+                    }
+                },
+            )
+        try:
+            result = await run_agent_loop(
+                _adapter_chat,
+                model=settings.model,
+                user_input=payload["input"],
+                root=settings.project_root,
+                privacy_patterns=settings.privacyignore_rules,
+                max_steps=settings.agentic_max_steps,
+                max_file_bytes=settings.agentic_max_file_bytes,
+            )
+        except PolicyBlocked as exc:
+            await _safe_audit(
+                settings,
+                event="agent_blocked",
+                outcome="blocked",
+                provider=settings.provider,
+                counts={},
+                rules=list(exc.rules),
+                latency_ms=0,
+            )
+            return JSONResponse(
+                status_code=403,
+                content={"error": {"type": "frostgate_policy_block", "message": str(exc)}},
+            )
+        except ValueError as exc:
+            return JSONResponse(
+                status_code=400,
+                content={"error": {"type": "invalid_request", "message": str(exc)}},
+            )
+        except ProviderRequestError as exc:
+            return JSONResponse(
+                status_code=502,
+                content={"error": {"type": "provider_error", "message": str(exc)}},
+            )
+        except Exception:
+            return JSONResponse(
+                status_code=503,
+                content={
+                    "error": {
+                        "type": "frostgate_error",
+                        "message": "Frostgate could not safely complete this request",
+                    }
+                },
+            )
+        await _safe_audit(
+            settings,
+            event="agent_request",
+            outcome="allowed",
+            provider=settings.provider,
+            counts={
+                "agent_steps": result.steps,
+                "agent_tool_calls": result.tool_calls,
+                "agent_blocked_tools": result.blocked_tools,
+                "input_chars": len(payload["input"]),
+                "output_chars": len(result.text),
+            },
+            rules=[],
+            latency_ms=0,
+        )
+        return JSONResponse(
+            content={
+                "object": "frostgate.agent",
+                "status": result.status,
+                "output": result.text,
+                "steps": result.steps,
+                "tool_calls": result.tool_calls,
+                "blocked_tools": result.blocked_tools,
+                "tools_used": result.tools_used,
             }
         )
 
@@ -945,11 +1058,10 @@ def create_app(
             ast_forward, identifier_map = _anonymizer_maps(settings)
             anonymized_count = 0
             if ast_forward:
+
                 def anonymize(value: str) -> str:
                     nonlocal anonymized_count
-                    cleaned, count = anonymize_code_blocks(
-                        value, ast_forward, enabled=True
-                    )
+                    cleaned, count = anonymize_code_blocks(value, ast_forward, enabled=True)
                     anonymized_count += count
                     return cleaned
 
@@ -1237,11 +1349,10 @@ def create_app(
             ast_forward, identifier_map = _anonymizer_maps(settings)
             anonymized_count = 0
             if ast_forward:
+
                 def anonymize(value: str) -> str:
                     nonlocal anonymized_count
-                    cleaned, count = anonymize_code_blocks(
-                        value, ast_forward, enabled=True
-                    )
+                    cleaned, count = anonymize_code_blocks(value, ast_forward, enabled=True)
                     anonymized_count += count
                     return cleaned
 
@@ -1460,7 +1571,9 @@ def create_app(
         vault: SessionVault | None = None
         try:
             payload = await request.json()
-            clean_payload, vault, _redacted_count, _injection_removed = _secure_native_ingress(payload)
+            clean_payload, vault, _redacted_count, _injection_removed = _secure_native_ingress(
+                payload
+            )
             prompt = "\n".join(_all_strings(clean_payload))
             await apply_traffic_jitter()
             result = await forward_anthropic_messages(
@@ -1533,7 +1646,11 @@ def create_app(
             return JSONResponse(
                 status_code=403,
                 content={
-                    "error": {"type": "frostgate_policy_block", "message": str(exc), "rules": exc.rules}
+                    "error": {
+                        "type": "frostgate_policy_block",
+                        "message": str(exc),
+                        "rules": exc.rules,
+                    }
                 },
             )
         except ScannerUnavailable:
@@ -1610,7 +1727,9 @@ def create_app(
         vault: SessionVault | None = None
         try:
             payload = await request.json()
-            clean_payload, vault, _redacted_count, _injection_removed = _secure_native_ingress(payload)
+            clean_payload, vault, _redacted_count, _injection_removed = _secure_native_ingress(
+                payload
+            )
             prompt = "\n".join(_all_strings(clean_payload))
             stream = request.url.path.endswith(":streamGenerateContent")
             await apply_traffic_jitter()
@@ -1651,9 +1770,7 @@ def create_app(
                 "\n".join(_all_strings(restored)), allowed_domains=settings.allowed_domains
             ):
                 raise PolicyBlocked(["egress_policy_block"])
-            return JSONResponse(
-                content=restored, headers=provenance_headers(body=restored)
-            )
+            return JSONResponse(content=restored, headers=provenance_headers(body=restored))
         except PolicyBlocked as exc:
             return JSONResponse(
                 status_code=403,
@@ -1770,9 +1887,7 @@ def create_app(
                     raw_response, allowed_domains=settings.allowed_domains
                 )
                 if frame_findings:
-                    audit_rules = sorted(
-                        {str(item["rule"]) for item in frame_findings}
-                    )
+                    audit_rules = sorted({str(item["rule"]) for item in frame_findings})
                     raise PolicyBlocked(
                         audit_rules,
                         public_message="Provider response blocked by Frostgate egress policy",
@@ -1844,9 +1959,7 @@ def create_app(
                 combined_output, allowed_domains=settings.allowed_domains, reconstructed=True
             )
             if settings.encoded_secret_check_enabled:
-                encoded_findings = find_encoded_secrets(
-                    combined_output, vault.secret_values()
-                )
+                encoded_findings = find_encoded_secrets(combined_output, vault.secret_values())
                 encoded_secret_count = len(encoded_findings)
                 firewall_findings.extend(encoded_findings)
             if firewall_findings:

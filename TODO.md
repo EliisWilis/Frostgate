@@ -27,3 +27,14 @@
 - [x] The README and agent compatibility guide document the separation between MCP tools and Codex model traffic through `/v1/responses`.
 - [x] MCP contract tests pass; end-to-end verification with a specific Codex binary/version remains open and is not claimed as certified compatibility.
 - [x] A2A facade tersedia via `a2a_enabled` (agent card, JSON-RPC `/a2a`, auth lokal, delegasi teks); tetap opsional dan bukan dependensi runtime wajib.
+
+## Opt-in read-only agent mode
+- [x] `agentic_enabled` is disabled by default; `agentic_max_steps` (1-32) and `agentic_max_file_bytes` (1,024-5,000,000) are validated.
+- [x] `POST /v1/frostgate/agent` uses local bearer auth and returns `404` when disabled.
+- [x] Tools are limited to `read_file`, `list_dir`, and `search_text`; no shell, write, delete, network, or package install.
+- [x] Paths are confined to `project_root`; `.git`, sensitive globs, symlinks, and binary files are refused; reads and searches are bounded.
+- [x] Agent requests and blocked tool calls produce metadata-only audit events.
+- [x] Capabilities and `frostgate doctor` report the agentic mode state.
+- [x] Unit, loop, and API tests cover traversal, sensitive files, binary files, tool errors, max steps, and audit metadata.
+- [ ] Real-provider tool-calling behavior remains unverified; do not claim model-specific compatibility.
+- [ ] GitHub issue templates and local backlog are ready, but no remote/`gh` is configured, so no issue has been filed.

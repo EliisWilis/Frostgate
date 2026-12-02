@@ -25,7 +25,7 @@ Frostgate is an early-stage local proxy that sits between a coding client and on
 - Discover model IDs through authenticated `/v1/models` when the selected upstream supports a compatible catalog.
 - Apply configurable, bounded request/response checks and metadata-only local audit events; these controls are heuristics, not a sandbox.
 - Optionally enable Anthropic Messages and Gemini GenerateContent adapters; both are disabled by default and cover only a mapped subset.
-- Use the optional plain-text TypeScript/Node terminal client to inspect models and delegate supported commands.
+- Use the optional interactive, plain-text TypeScript/Node terminal client for chat, read-only agent calls, model discovery, and delegating supported Python commands.
 
 The repository includes a real offline demonstration rather than a hosted AI playground: it uses synthetic provider responses to exercise authentication, model listing, and chat completion without a real key or external network call.
 
@@ -34,8 +34,10 @@ The repository includes a real offline demonstration rather than a hosted AI pla
 - [What it does](#what-it-does)
 - [Tech stack](#tech-stack)
 - [Supported APIs and providers](#supported-apis-and-providers)
+- [Opt-in read-only agent mode](#opt-in-read-only-agent-mode)
 - [Offline demo](#offline-demo)
 - [Quick start](#quick-start)
+- [Protecting your data](#protecting-your-data)
 - [Install on Linux, macOS, and Windows](#install-on-linux-macos-and-windows)
 - [Configure providers and credentials](#configure-providers-and-credentials)
 - [Model discovery for agents](#model-discovery-for-agents)
@@ -75,7 +77,7 @@ Both Chat Completions and Responses payloads are buffered for inspection before 
 | Configuration and CLI | PyYAML, Typer | Local YAML policy and the `frostgate` control command |
 | Credential storage | Environment variables, Python `keyring` | Provider credentials are kept out of YAML and command-line arguments |
 | Optional scanning | Local scanner | Opt-in in-process scanner, disabled by default |
-| TypeScript terminal client | TypeScript 5.6+, Node.js 20+ | Plain-text front end; Node built-ins at runtime, no extra runtime package dependencies |
+| TypeScript terminal client | TypeScript 5.6+, Node.js 20+ | Interactive plain-text front end; Node built-ins at runtime, no extra runtime package dependencies |
 | Build and test tools | setuptools, wheel, pytest, pytest-asyncio, Ruff, mypy | Packaging, tests, lint/format, and optional development checks |
 
 The project is in **Alpha**. Versions and optional dependencies are declared in [`pyproject.toml`](pyproject.toml) and [`cli-node/package.json`](cli-node/package.json).
@@ -86,6 +88,7 @@ The project is in **Alpha**. Versions and optional dependencies are declared in 
 |---|---|---|
 | `GET /healthz` | Local service | Health endpoint; it is unauthenticated and does not disclose a provider key. |
 | `GET /v1/frostgate/capabilities` | Authenticated local service | Non-secret discovery document for agent API paths, buffered streaming, tool-call pass-through, and enabled guard controls. |
+| `POST /v1/frostgate/agent` | Opt-in local service | Bounded read-only agent loop. Disabled by default; enable with `agentic_enabled: true`. No shell, file write, or network tools. |
 | `POST /mcp` | Authenticated local service | Read-only MCP JSON-RPC tools over Streamable HTTP; supports capability, model, audit, skill, and project-policy inspection. |
 | `GET /v1/models` | Configured local service | Requires the local bearer token by default; fetches the selected provider's OpenAI-compatible model catalog. If the provider returns `404`, `405`, or `501`, Frostgate returns the configured model only and marks the response with `X-Frostgate-Models-Source: configured-fallback`. |
 | `POST /v1/chat/completions` | Supported provider routes | OpenAI Chat Completions-compatible requests; provider and model must be configured. |
@@ -98,6 +101,27 @@ Built-in Chat Completions destinations are **OpenAI, OpenRouter, Groq, Google, C
 This is a broad compatibility path, not support for every proprietary protocol. The opt-in Anthropic Messages and Gemini GenerateContent adapters cover only the mapped text/tool subset; Gemini multimodal parts are not translated. They must still be verified with each installed client version. Other provider-specific APIs still need dedicated adapters. See the [agent compatibility guide](docs/agent-integrations.md) for client-specific limits.
 
 Having an OpenAI-compatible base URL does not prove that a client uses a supported route, authentication header, streaming format, tool-call format, or model feature. Client examples are not certification or end-to-end test results. See [agent integration status](docs/agent-integrations.md).
+
+## Opt-in read-only agent mode
+
+Frostgate can run a small agent loop with exactly three read-only tools:
+`read_file`, `list_dir`, and `search_text`. It is disabled by default and adds no
+shell, file-write, delete, network, or package-install tool. Paths are confined
+to `project_root`, sensitive globs and `.git` are refused, and file reads are
+bounded.
+
+```yaml
+agentic_enabled: false
+agentic_max_steps: 6
+agentic_max_file_bytes: 200000
+```
+
+When enabled, `POST /v1/frostgate/agent` accepts `{"input": "..."}` and uses the
+same local bearer token as the rest of the gateway. This is a narrow capability
+boundary, not an OS sandbox: file contents are untrusted and may contain prompt
+injection, and readable file text can still reach the configured provider after
+normal redaction. See [the agentic mode guide](docs/agentic-mode.md) for limits,
+API details, and the enabling checklist.
 
 ## Offline demo
 
@@ -142,6 +166,21 @@ frostgate start
 Keep this process running. The service listens at `http://127.0.0.1:8080` by default. In a separate terminal, configure your client to use `http://127.0.0.1:8080/v1` and the local token in `~/.frostgate/local-token`. The local token authenticates to Frostgate; it is not the provider's API key.
 
 The `init` command can offer to store a provider key in an available OS keyring. Use that option only if the selected system keyring has a secure, working backend. The Python CLI also supports `frostgate start --port 8081` and `frostgate start --config /path/to/private-config.yaml`. It refuses non-loopback bind addresses.
+
+Inspect the effective policy without printing provider credentials with `frostgate config list`. Read or change one setting with `frostgate config get KEY` and `frostgate config set KEY VALUE`; `frostgate config unset KEY` restores the default. Values are parsed as YAML and validated before the private config file is replaced.
+
+## Protecting your data
+
+Frostgate reduces accidental disclosure; it does not make provider-bound prompts confidential. Use it as one layer alongside least-privilege agent permissions, a private workspace, and an OS sandbox.
+
+- **Keep the two credentials separate.** The upstream provider key stays in the Frostgate service environment or OS keyring. Agents receive only the local Frostgate bearer token from `~/.frostgate/local-token`, which is created as an owner-only file.
+- **Filter before forwarding.** Recognized file-path references are checked against the configured project root and `.privacyignore`. Recognized secrets are replaced with request-scoped placeholders before the request leaves the machine, then exact placeholders are restored only after response checks.
+- **Bound the request and response.** Request and response byte limits, buffered inspection, optional local scanning, and heuristic egress checks are applied before delivery. The local scanner is disabled by default; when enabled, a scan failure blocks the request.
+- **Keep local state local.** Audit records are bounded, owner-only, and metadata-only by design: prompts, provider responses, API keys, and reversible secret mappings are not intended to be logged. A failed audit write withholds the response instead of silently dropping the event.
+- **Know what still leaves.** Redaction is heuristic and incomplete. Remaining prompt and response content is sent to the selected provider and is subject to that provider's retention policy. Local metadata-only audit does not mean zero upstream retention. Loopback HTTP is not a boundary against a same-user process that can read the local token.
+- **Do not commit private files.** Keep the generated policy, local token, audit log, and `.privacyignore` decisions out of version control. If the local token is exposed, stop the service and generate a new one.
+
+See [Security, privacy, and operational limits](#security-privacy-and-operational-limits) for the full list of residual risks.
 
 ## Install on Linux, macOS, and Windows
 
@@ -324,7 +363,7 @@ The initial MCP tools are read-only: capability discovery, model listing, metada
 
 ## Use the TypeScript/Node terminal client
 
-The Node client is an optional plain-text TypeScript front end. It uses ordinary text labels, with no decorative terminal symbols or ANSI styling. It does not read or handle provider API keys. Its `models` command reads the private local token file and calls only `127.0.0.1`; other commands delegate to the Python CLI. Token ownership/permission validation in `models` is currently Unix-oriented; on Windows, use the Python `frostgate` CLI until equivalent secure ACL validation is implemented and tested.
+The Node client is an optional interactive, plain-text TypeScript front end. It uses ordinary text labels, with no decorative terminal symbols or ANSI styling. Direct `models`, `capabilities`, `chat`, and `agent` calls read the private local token file and call only `127.0.0.1`; other commands delegate to the Python CLI. It does not read or handle provider API keys. Token ownership/permission validation for direct calls is currently Unix-oriented; on Windows, use the Python `frostgate` CLI until equivalent secure ACL validation is implemented and tested.
 
 From the repository root, after installing the Python package:
 
@@ -334,10 +373,35 @@ npm ci
 npm run build
 npm link
 frostgate-node help
-frostgate-node models
+frostgate-node
 ```
 
-The installed command is `frostgate-node` so it does not collide with the Python `frostgate` executable that the Node front end uses for delegated commands. `models` accepts `--port N` if the local proxy uses a non-default port. The Python service must be initialized and running first.
+The installed command is `frostgate-node` so it does not collide with the Python `frostgate` executable that the Node front end uses for delegated commands. The Python service must be initialized and running first for direct chat, agent, model, and capability calls; delegated commands use the Python CLI.
+
+Start the interactive client with no arguments. It supports these commands:
+
+```text
+/help                 Show the command list
+/models               List configured models
+/capabilities         Show provider, model, and agentic state
+/agent TEXT           Run the read-only agent endpoint
+/model NAME           Change the chat model for this session
+/clear                Clear conversation history
+/exit                 Exit
+```
+
+Non-interactive examples:
+
+```sh
+frostgate-node chat "Summarize this repository"
+frostgate-node chat --model openrouter/auto --system "Be concise" "Explain the policy"
+frostgate-node agent "List the top-level files"
+frostgate-node models --port 8080
+frostgate-node capabilities
+frostgate-node config list
+```
+
+`chat` and `agent` accept `--port N`, `--model NAME`, `--system TEXT`, and `--json`. In interactive mode, `--agent` routes plain input to the read-only agent endpoint instead of chat. `models` and `capabilities` accept `--port N`. Run `frostgate-node help` for the full command list, including delegated `init`, `start`, `audit`, `provider`, `doctor`, `mcp`, `git`, `snapshot`, `provenance`, `honey-token`, and `config` commands.
 
 ## Connect an agent or OpenAI-compatible client
 
@@ -426,7 +490,16 @@ The Python CLI is `frostgate`. The TypeScript/Node front end is `frostgate-node`
 | `frostgate provider use NAME [--model MODEL] [--config PATH]` | Select one built-in or registered provider explicitly. |
 | `frostgate provider add NAME --url URL [--models-url URL] [--responses-url URL] [--model MODEL] [--keyring]` | Register a trusted HTTPS OpenAI-compatible provider and optional model-catalog URL; API keys are never command-line arguments. |
 | `frostgate audit [--limit 1..500] [--config PATH]` | Display recent metadata-only audit records; default limit is 50. |
+| `frostgate config list [--config PATH]` | Print effective policy settings as YAML without provider credentials. |
+| `frostgate config get KEY [--config PATH]` | Print one effective setting. |
+| `frostgate config set KEY VALUE [--config PATH]` | Validate and persist one setting; `VALUE` is parsed as YAML. |
+| `frostgate config unset KEY [--config PATH]` | Remove one setting and restore its default. |
+| `frostgate-node` | Start the interactive plain-text client. |
+| `frostgate-node chat [--port N] [--model NAME] [--system TEXT] [--json] [TEXT]` | Send one chat message, or start interactive mode when `TEXT` is omitted. |
+| `frostgate-node agent [--port N] [--json] TEXT` | Call the opt-in read-only agent endpoint. |
 | `frostgate-node models [--port N]` | Query and print models exposed by local `/v1/models` on supported Unix-like systems; Windows token ACL validation is not yet supported by this command. |
+| `frostgate-node capabilities [--port N]` | Print the local capability document. |
+| `frostgate-node init|start|audit|provider|doctor|mcp|git|snapshot|provenance|honey-token|config ...` | Delegate to the Python CLI with the same arguments. |
 
 For help on an individual command, run `frostgate COMMAND --help`, for example `frostgate provider add --help`. The Python executable is required for delegated commands from the Node client.
 
@@ -493,6 +566,8 @@ The Node package can also be linked locally as `frostgate-node` with `npm link`.
 ## Project documentation
 
 - [Local scanner notes](docs/local-scanner.md)
+- [Opt-in read-only agent mode](docs/agentic-mode.md)
+- [Issue backlog: skills and tools](docs/issue-backlog.md)
 - [Security review](docs/security-review.md)
 - [20-module security matrix](docs/security-module-matrix.md)
 - [Agent integration guide](docs/agent-integrations.md)
@@ -508,4 +583,4 @@ The Node package can also be linked locally as `frostgate-node` with `npm link`.
 
 ## License
 
-Frostgate code is released under the [MIT License](LICENSE). Bundled upstream skills retain their respective licenses and attribution under [`licenses/`](licenses/).
+Frostgate code is released under the [MIT License](LICENSE). The repository's own `frostgate-proxy` skill is part of this project; third-party skill collections are not vendored here.
