@@ -33,15 +33,17 @@ Full-suite validation exposed an existing edge case in HMAC provenance key loadi
 
 All tests use local synthetic values and fake providers. No real prompt or secret was sent to a live provider, website, or external scanner.
 
+The first GitHub Actions run for commit `070f75b` passed all 332 tests but failed in the offline demo: its `Settings` constructor still passed the removed `llm_guard_enabled` field and omitted the required `local_scan_enabled` field. The demo now matches the current settings schema and completes without an external network call. Twelve pre-existing Python files were formatted to satisfy the workflow's repository-wide format check; no behavior changes were intended in those formatting-only edits.
+
 - `PYTHONPATH=src python3 -m pytest -q` — **332 passed**.
-- `ruff check src tests` — passed.
-- `ruff format --check` on the nine changed Python files — passed.
-- `mypy src/frostgate` — no issues in 32 source files.
-- `python3 -m compileall -q src tests` — passed.
+- `PYTHONPATH=src python3 examples/offline_demo.py` — passed; synthetic provider only, no external network.
+- `ruff check src tests examples/offline_demo.py` — passed.
+- `ruff format --check src tests examples/offline_demo.py` — passed (62 files checked).
+- `mypy src` — no issues in 32 source files.
+- `python3 -m compileall -q src tests examples/offline_demo.py` — passed.
 - `npm --prefix cli-node run build` — passed; `node cli-node/dist/index.js --help` smoke test passed.
 - `config.example.yaml` parsed successfully (35 top-level keys).
 - `git diff --check` — passed.
-- Repository-wide `ruff format --check src tests` still reports **13 other files** that would be reformatted; those unrelated files were not changed. The modified Python files are formatted.
 
 These checks provide regression evidence, not proof of safety, complete coverage, or absence of defects.
 
