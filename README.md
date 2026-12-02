@@ -1,6 +1,6 @@
 <div align="center">
   <img src="assets/frostgate-logo.png" alt="Frostgate logo" width="176" />
-  <h1>Frostgate</h1>
+  <h1>Project blue ice </h1>
   <p>A local OpenAI-compatible privacy gateway for coding agents</p>
   <p>
     <img src="https://img.shields.io/badge/Python-3.12%2B-3776AB?logo=python&logoColor=white" alt="Python 3.12 or newer" />
