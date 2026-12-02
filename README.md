@@ -5,11 +5,11 @@
   <p>
     <img src="https://img.shields.io/badge/Python-3.12%2B-3776AB?logo=python&logoColor=white" alt="Python 3.12 or newer" />
     <img src="https://img.shields.io/badge/Node.js-20%2B-339933?logo=nodedotjs&logoColor=white" alt="Node.js 20 or newer for the TypeScript CLI" />
-    <a href="https://github.com/EliisWilis/blu-ice-project/actions/workflows/ci.yml"><img src="https://github.com/EliisWilis/blu-ice-project/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status" /></a>
+    <a href="https://github.com/EliisWilis/blue-ice-project/actions/workflows/ci.yml"><img src="https://github.com/EliisWilis/blue-ice-project/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status" /></a>
     <img src="https://img.shields.io/badge/License-MIT-007EC6" alt="MIT License" />
     <img src="https://img.shields.io/badge/Status-Alpha-orange" alt="Alpha software" />
     <a href="#offline-demo"><img src="https://img.shields.io/badge/Demo-offline%20run-blue" alt="Run the offline demo" /></a>
-    <a href="https://github.com/EliisWilis/blu-ice-project/stargazers"><img src="https://img.shields.io/github/stars/EliisWilis/blu-ice-project?style=flat&amp;cacheSeconds=300" alt="GitHub stars" /></a>
+    <a href="https://github.com/EliisWilis/blue-ice-project/stargazers"><img src="https://img.shields.io/github/stars/EliisWilis/blue-ice-project?style=flat&amp;cacheSeconds=300" alt="GitHub stars" /></a>
   </p>
   <p>
     <a href="https://m8ven.ai/mcp/eliiswilis-blue-ice-project-mgg3ka?s=readme"><img src="https://m8ven.ai/badge/mcp/eliiswilis-blue-ice-project-mgg3ka?v=dc2b4bceaed7038aa3650b36f05f168c" alt="M8ven Score" /></a>
@@ -24,7 +24,7 @@ Blue Ice Project is an early-stage local proxy that sits between a coding client
 - Keep the upstream provider key in the gateway environment or OS keyring, separate from the local bearer token used by an agent.
 - Discover model IDs through authenticated `/v1/models` when the selected upstream supports a compatible catalog.
 - Apply configurable, bounded request/response checks and metadata-only local audit events; these controls are heuristics, not a sandbox.
-- Optionally enable Anthropic Messages and Gemini GenerateContent adapters; both are disabled by default and cover only a mapped subset.
+- Serve Anthropic Messages and Gemini GenerateContent-shaped requests by translating them through the selected provider (default), or opt in to native pass-through to Anthropic/Google; both cover only a mapped subset.
 - Use the optional plain-text TypeScript/Node terminal client to inspect models and delegate supported commands.
 
 The repository includes a real offline demonstration rather than a hosted AI playground: it uses synthetic provider responses to exercise authentication, model listing, and chat completion without a real key or external network call.
@@ -90,8 +90,8 @@ The project is in **Alpha**. Versions and optional dependencies are declared in 
 | `GET /v1/models` | Configured local service | Requires the local bearer token by default; fetches the selected provider's OpenAI-compatible model catalog. If the provider returns `404`, `405`, or `501`, Blue Ice returns the configured model only and marks the response with `X-Blue-Ice-Models-Source: configured-fallback`. |
 | `POST /v1/chat/completions` | Supported provider routes | OpenAI Chat Completions-compatible requests; provider and model must be configured. |
 | `POST /v1/responses` | Native Responses only | Available for built-in `openai` or a custom provider with an explicitly registered native `responses_url`. Other providers return `501`; no lossy Chat Completions-to-Responses translation is attempted. |
-| `POST /v1/messages` | Opt-in native-agent adapter | Enable with `native_anthropic_enabled: true`. Applies ingress path checks, secret redaction, optional LLM Guard scanning and egress checks; buffered JSON/SSE is replayed after inspection. |
-| `POST /v1beta/models/{model}:generateContent` and `:streamGenerateContent` | Opt-in native-agent adapter | Enable with `native_gemini_enabled: true`. Translates the supported text/function-call subset through Chat Completions and returns Gemini-shaped JSON or buffered SSE; unsupported part types are rejected. |
+| `POST /v1/messages` | Authenticated native-agent adapter | By default, translates the supported Anthropic text/tool subset through the selected provider's Chat Completions route. With `native_anthropic_enabled: true`, forwards instead to the fixed Anthropic API using `AEGIS_ANTHROPIC_API_KEY`. Both modes apply ingress path checks, secret redaction, optional LLM Guard scanning, egress checks before and after placeholder restoration, and audit; buffered JSON/SSE is replayed after inspection. |
+| `POST /v1beta/models/{model}:generateContent` and `:streamGenerateContent` | Authenticated native-agent adapter | By default, translates the supported Gemini text/function-call subset through the selected provider's Chat Completions route; the `:streamGenerateContent` path returns buffered SSE. With `native_gemini_enabled: true`, forwards instead to the fixed Gemini API using `AEGIS_GOOGLE_API_KEY`. Unsupported part types are rejected. |
 
 Built-in Chat Completions destinations are **OpenAI, OpenRouter, Groq, Google, Cerebras, and loopback-only Ollama**. Blue Ice is not limited to that list: add any trusted provider or gateway that implements OpenAI Chat Completions with Bearer authentication. Custom providers may supply an explicit `models_url`; otherwise Blue Ice derives `/models` from the configured `/chat/completions` endpoint. Ollama model names are discovered from its local tags API. A custom Responses URL is optional and must be explicitly supplied for an upstream that implements the native Responses API.
 
@@ -145,7 +145,7 @@ The `init` command can offer to store a provider key in an available OS keyring.
 
 ## Install on Linux, macOS, and Windows
 
-Blue Ice is a local Python application. The gateway itself works on Linux, macOS, Windows, and Windows Subsystem for Linux (WSL) as long as Python 3.12 or newer is available. Use a virtual environment so the gateway and its dependencies remain isolated from the operating system.
+Blue Ice is a local Python application for Unix-like systems. It runs on Linux and macOS, and on Windows through Windows Subsystem for Linux (WSL), with Python 3.12 or newer. Native Windows is not supported: the token, audit, and path checks rely on POSIX file ownership and permission semantics. Use a virtual environment so the gateway and its dependencies remain isolated from the operating system.
 
 ### Linux
 
@@ -177,29 +177,17 @@ python -m pip install --upgrade pip
 python -m pip install .
 ```
 
-### Windows PowerShell
+### Windows (WSL)
 
-Install Python 3.12+ from [python.org](https://www.python.org/downloads/windows/) or the Microsoft Store, and install Git from [git-scm.com](https://git-scm.com/download/win). In PowerShell:
-
-```powershell
-git clone https://github.com/EliisWilis/blue-ice-project.git
-Set-Location blue-ice-project
-py -3.12 -m venv .venv
-Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
-.\.venv\Scripts\Activate.ps1
-python -m pip install --upgrade pip
-python -m pip install .
-```
-
-If PowerShell activation is restricted by local policy, invoke the environment directly instead of changing a permanent policy:
+Native Windows is not supported. Install WSL from an administrator PowerShell, restart, and open the installed Linux distribution:
 
 ```powershell
-.\.venv\Scripts\blue-ice.exe --help
+wsl --install
 ```
 
-Windows stores the local token and policy under the current user's home directory. Keep the default loopback binding; do not use `--host 0.0.0.0` or expose the service through a public firewall rule. WSL users should follow the Linux commands inside WSL and run the coding agent in the same WSL/network namespace when using `127.0.0.1`.
+Inside the WSL shell, follow the Linux commands above. Run the coding agent in the same WSL/network namespace when using `127.0.0.1`. Keep the default loopback binding; do not use `--host 0.0.0.0` or expose the service through a public firewall rule.
 
-### Initialize and start on any OS
+### Initialize and start
 
 After installation, use an absolute project path. The project directory is the policy boundary used by path checks; it does not grant Blue Ice filesystem sandboxing:
 
@@ -209,13 +197,7 @@ blue-ice provider use openrouter --model openrouter/auto
 blue-ice start
 ```
 
-On Windows PowerShell, use a Windows path:
-
-```powershell
-blue-ice init --project-root 'C:\Users\you\src\my-project' --provider openrouter
-blue-ice provider use openrouter --model openrouter/auto
-blue-ice start
-```
+Under WSL, use a Linux path such as `/home/you/src/my-project`.
 
 Keep the terminal running. The local service is available at `http://127.0.0.1:8080`; health can be checked at `http://127.0.0.1:8080/healthz`. The default local token is at `~/.aegis/local-token` on Unix-like systems and under the equivalent user home directory on Windows. Do not commit that token, generated policy, or audit files.
 

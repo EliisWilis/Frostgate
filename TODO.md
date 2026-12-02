@@ -26,4 +26,5 @@
 - [x] MCP request-size limits, local bearer authentication, project-root boundaries, privacyignore checks, bounded skill/audit reads, and sanitized errors are tested.
 - [x] The README and agent compatibility guide document the separation between MCP tools and Codex model traffic through `/v1/responses`.
 - [x] MCP contract tests pass; end-to-end verification with a specific Codex binary/version remains open and is not claimed as certified compatibility.
-- [ ] An A2A facade for agent-to-agent delegation is not enabled; A2A remains an extension point/reference and is not a required runtime dependency.
+- [x] An opt-in A2A JSON-RPC facade (`a2a_enabled: true`) is available at `POST /a2a` and `/.well-known/agent-card.json`. It delegates text through the standard chat security path, is size-limited and authenticated, and does not require the `a2a-sdk` runtime dependency.
+- [ ] End-to-end verification with a specific A2A client remains open and is not claimed as certified compatibility.

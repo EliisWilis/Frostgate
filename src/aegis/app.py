@@ -81,7 +81,14 @@ class RequestSizeLimitMiddleware:
             or scope.get("method") != "POST"
             or not (
                 scope.get("path")
-                in {"/mcp", "/v1/chat/completions", "/v1/responses", "/v1/messages"}
+                in {
+                    "/mcp",
+                    "/a2a",
+                    "/a2a/",
+                    "/v1/chat/completions",
+                    "/v1/responses",
+                    "/v1/messages",
+                }
                 or str(scope.get("path", "")).startswith("/v1beta/models/")
             )
         ):
@@ -228,31 +235,38 @@ def _replace_assistant_strings(response_body: dict[str, Any], transform: Any) ->
 def _stream_response(body: dict[str, Any]) -> StreamingResponse:
     """Emit a complete inspected response as a small OpenAI-compatible SSE stream."""
     try:
-        choice = body["choices"][0]
-        message = choice["message"]
-        delta: dict[str, Any] = {"role": "assistant"}
-        for key in ("content", "tool_calls", "refusal", "function_call"):
-            if key in message:
-                delta[key] = message[key]
-        chunk = {
-            "id": body.get("id", "chatcmpl-blue-ice"),
-            "object": "chat.completion.chunk",
-            "created": body.get("created", int(time.time())),
-            "model": body.get("model", "blue-ice-project"),
-            "choices": [
-                {
-                    "index": choice.get("index", 0),
-                    "delta": delta,
-                    "finish_reason": choice.get("finish_reason", "stop"),
-                }
-            ],
-        }
-        data = "data: " + json.dumps(chunk, separators=(",", ":"), ensure_ascii=False) + "\n\n"
+        choices = body["choices"]
+        if not isinstance(choices, list) or not choices:
+            raise ValueError("no choices")
+        frames: list[str] = []
+        for position, choice in enumerate(choices):
+            message = choice["message"]
+            delta: dict[str, Any] = {"role": "assistant"}
+            for key in ("content", "tool_calls", "refusal", "function_call"):
+                if key in message:
+                    delta[key] = message[key]
+            chunk = {
+                "id": body.get("id", "chatcmpl-blue-ice"),
+                "object": "chat.completion.chunk",
+                "created": body.get("created", int(time.time())),
+                "model": body.get("model", "blue-ice-project"),
+                "choices": [
+                    {
+                        "index": choice.get("index", position),
+                        "delta": delta,
+                        "finish_reason": choice.get("finish_reason", "stop"),
+                    }
+                ],
+            }
+            frames.append(
+                "data: " + json.dumps(chunk, separators=(",", ":"), ensure_ascii=False) + "\n\n"
+            )
     except Exception:
         raise ProviderRequestError("provider returned an invalid streamable response") from None
 
     async def events() -> AsyncIterator[bytes]:
-        yield data.encode("utf-8")
+        for frame in frames:
+            yield frame.encode("utf-8")
         yield b"data: [DONE]\n\n"
 
     return StreamingResponse(
@@ -459,11 +473,97 @@ def create_app(
             )
         return None
 
+    def _missing_credential_response(provider: str | None = None) -> Response | None:
+        """Fail closed with a configuration error when the upstream key is absent."""
+        selected = provider or settings.provider
+        if selected == "ollama" or resolve_provider_key(settings, provider=selected):
+            return None
+        return JSONResponse(
+            status_code=503,
+            content={
+                "error": {
+                    "message": "No API credential is configured for the selected provider",
+                    "type": "configuration_error",
+                }
+            },
+        )
+
+    async def _read_json_object(request: Request) -> dict[str, Any]:
+        """Parse a client body; malformed input is a client error, never a provider one."""
+        try:
+            payload = await request.json()
+        except Exception:
+            raise ValueError("Request body must be valid JSON") from None
+        if not isinstance(payload, dict):
+            raise ValueError("JSON request body must be an object")
+        return payload
+
+    async def _enforce_registry_policy(output: str) -> None:
+        """Block output that suggests unknown or unverifiable packages (opt-in)."""
+        if not settings.registry_checks:
+            return
+        found_packages = extract_packages(output)
+        package_findings = await check_packages(output, client=app.state.http_client, cache=None)
+        suspicious = [
+            item
+            for item in package_findings
+            if item.get("reason") in {"not_found", "recently_created", "verification_unavailable"}
+        ]
+        unknown = [item for item in found_packages if item["ecosystem"] not in {"pypi", "npm"}]
+        if suspicious or unknown:
+            raise PolicyBlocked(
+                ["package_registry_risk" if suspicious else "package_registry_unverified"],
+                public_message="Provider response blocked by package safety policy",
+            )
+
+    async def _adapter_failure(
+        exc: Exception, *, event: str, provider: str, started: float
+    ) -> Response:
+        """Map an adapter-route failure to a client response and record it."""
+        if isinstance(exc, PolicyBlocked):
+            outcome, rules, status = "blocked", exc.rules, 403
+            body: dict[str, Any] = {
+                "type": "aegis_policy_block",
+                "message": str(exc),
+                "rules": exc.rules,
+            }
+        elif isinstance(exc, ScanRejected):
+            outcome, rules, status = "blocked", ["scanner_rejected"], 403
+            body = {"type": "scanner_rejected", "message": str(exc)}
+        elif isinstance(exc, ScannerUnavailable):
+            outcome, rules, status = "blocked", ["scanner_unavailable"], 503
+            body = {
+                "type": "scanner_unavailable",
+                "message": "Configured scanner is unavailable; request blocked",
+            }
+        elif isinstance(exc, ValueError):
+            outcome, rules, status = "blocked", ["invalid_request"], 400
+            body = {"type": "invalid_request", "message": str(exc)}
+        elif isinstance(exc, ProviderRequestError):
+            outcome, rules, status = "error", ["provider_error"], 502
+            body = {"type": "provider_error", "message": str(exc)}
+        else:
+            outcome, rules, status = "error", ["internal_error"], 503
+            body = {
+                "type": "aegis_error",
+                "message": "Blue Ice Project could not safely complete this request",
+            }
+        await _safe_audit(
+            settings,
+            event=f"{event}_{outcome}",
+            outcome=outcome,
+            provider=provider,
+            counts={},
+            rules=rules,
+            latency_ms=int((time.monotonic() - started) * 1000),
+        )
+        return JSONResponse(status_code=status, content={"error": body})
+
     @app.get("/.well-known/agent-card.json")
     async def a2a_agent_card() -> Response:
         if not settings.a2a_enabled:
             return JSONResponse(status_code=404, content={"detail": "Not Found"})
-        interface_url = a2a_base_url or "http://127.0.0.1:8000/a2a"
+        interface_url = a2a_base_url or "http://127.0.0.1:8080/a2a"
         if not interface_url.rstrip("/").endswith("/a2a"):
             interface_url = interface_url.rstrip("/") + "/a2a"
         return JSONResponse(
@@ -483,9 +583,13 @@ def create_app(
         denied = await require_local_auth(request)
         if denied:
             return denied
+        started = time.monotonic()
         try:
-            payload = await request.json()
-            params = payload.get("params", {}) if isinstance(payload, dict) else {}
+            missing = _missing_credential_response()
+            if missing is not None:
+                return missing
+            payload = await _read_json_object(request)
+            params = payload.get("params", {})
             message = params.get("message", {}) if isinstance(params, dict) else {}
             parts = message.get("parts", []) if isinstance(message, dict) else []
             text = "\n".join(
@@ -498,18 +602,10 @@ def create_app(
                     status_code=400, content={"detail": "A text message is required"}
                 )
             result = await _adapter_chat(
-                {"model": settings.model, "messages": [{"role": "user", "content": text}]}
+                {"model": settings.model, "messages": [{"role": "user", "content": text}]},
+                event="a2a",
             )
             answer = "\n".join(_assistant_texts(result))
-            await asyncio.to_thread(
-                append_event,
-                settings.audit_path,
-                event="a2a_request",
-                outcome="allowed",
-                provider=settings.provider,
-                counts={"input_chars": len(text), "output_chars": len(answer)},
-                latency_ms=0,
-            )
             return JSONResponse(
                 content={
                     "jsonrpc": "2.0",
@@ -517,24 +613,11 @@ def create_app(
                     "result": {"message": {"role": "ROLE_AGENT", "parts": [{"text": answer}]}},
                 }
             )
-        except PolicyBlocked as exc:
-            return JSONResponse(
-                status_code=403,
-                content={"error": {"type": "aegis_policy_block", "message": str(exc)}},
-            )
-        except (ProviderRequestError, ValueError) as exc:
-            return JSONResponse(
-                status_code=502, content={"error": {"type": "provider_error", "message": str(exc)}}
-            )
-        except Exception:
-            return JSONResponse(
-                status_code=503,
-                content={
-                    "error": {
-                        "type": "aegis_error",
-                        "message": "Blue Ice Project could not safely complete this request",
-                    }
-                },
+        except AuditUnavailable:
+            raise
+        except Exception as exc:
+            return await _adapter_failure(
+                exc, event="a2a", provider=settings.provider, started=started
             )
 
     app.add_api_route("/a2a", a2a_rpc, methods=["POST"])
@@ -624,15 +707,32 @@ def create_app(
                         "method": "POST",
                         "path": "/v1/messages",
                         "supported": True,
-                        "translation": "anthropic_to_chat_completions",
-                        "streaming": "buffered_json_only",
+                        "mode": (
+                            "native_pass_through"
+                            if settings.native_anthropic_enabled
+                            else "translated_via_selected_provider"
+                        ),
+                        "translation": (
+                            None
+                            if settings.native_anthropic_enabled
+                            else "anthropic_to_chat_completions"
+                        ),
+                        "streaming": "buffered_replay",
                     },
                     "gemini_generate_content": {
                         "method": "POST",
                         "path": "/v1beta/models/{model}:generateContent",
+                        "stream_path": "/v1beta/models/{model}:streamGenerateContent",
                         "supported": True,
-                        "translation": "gemini_to_chat_completions",
-                        "streaming": "buffered_json_only",
+                        "mode": (
+                            "native_pass_through"
+                            if settings.native_gemini_enabled
+                            else "translated_via_selected_provider"
+                        ),
+                        "translation": (
+                            None if settings.native_gemini_enabled else "gemini_to_chat_completions"
+                        ),
+                        "streaming": "buffered_replay",
                     },
                 },
                 "security": {
@@ -798,29 +898,9 @@ def create_app(
                     public_message="Provider response blocked by Blue Ice Project egress policy",
                 )
 
-            if settings.registry_checks:
-                # Registry queries are explicit opt-in because package names are
-                # sent to public registries. Unknown/unsafe package results block.
-                found_packages = extract_packages(combined_output)
-                package_findings = await check_packages(
-                    combined_output, client=request.app.state.http_client, cache=None
-                )
-                suspicious = [
-                    item
-                    for item in package_findings
-                    if item.get("reason")
-                    in {"not_found", "recently_created", "verification_unavailable"}
-                ]
-                supported = {"pypi", "npm"}
-                unknown = [item for item in found_packages if item["ecosystem"] not in supported]
-                if suspicious or unknown:
-                    audit_rules = [
-                        "package_registry_risk" if suspicious else "package_registry_unverified"
-                    ]
-                    raise PolicyBlocked(
-                        audit_rules,
-                        public_message="Provider response blocked by package safety policy",
-                    )
+            # Registry queries are explicit opt-in because package names are
+            # sent to public registries. Unknown/unsafe package results block.
+            await _enforce_registry_policy(combined_output)
 
             vault_mapping = _collect_vault_mapping(clean_payload, vault)
 
@@ -956,13 +1036,20 @@ def create_app(
             key = None
             vault.clear()
 
-    async def _adapter_chat(payload: dict[str, Any]) -> dict[str, Any]:
-        """Run a translated native-agent request through the chat security path."""
+    async def _adapter_chat(payload: dict[str, Any], *, event: str) -> dict[str, Any]:
+        """Run a translated native-agent request through the chat security path.
+
+        This mirrors ``/v1/chat/completions``: ingress checks, redaction, optional
+        scanners, egress inspection, registry checks, placeholder restoration, a
+        second egress inspection of the restored output, and a metadata audit.
+        """
+        started = time.monotonic()
         messages, _stream = _validate_chat_payload(payload)
         findings = inspect_messages(messages, settings.project_root, settings.privacyignore_rules)
         if findings:
             raise PolicyBlocked(
-                sorted({str(item.get("code", "path_policy_block")) for item in findings})
+                sorted({str(item.get("code", "path_policy_block")) for item in findings}),
+                public_message="Message references a path outside the permitted project context",
             )
         vault = SessionVault(ttl_seconds=180.0)
         redacted_count = 0
@@ -1001,20 +1088,40 @@ def create_app(
                 iterator = iter(scanned)
                 response = _replace_assistant_strings(response, lambda value: next(iterator, value))
             output = "\n".join(_assistant_texts(response))
-            if inspect_output(output, allowed_domains=settings.allowed_domains):
-                raise PolicyBlocked(["egress_policy_block"])
+            output_findings = inspect_output(output, allowed_domains=settings.allowed_domains)
+            if output_findings:
+                raise PolicyBlocked(
+                    sorted({str(item["rule"]) for item in output_findings}),
+                    public_message="Provider response blocked by Blue Ice Project egress policy",
+                )
+            await _enforce_registry_policy(output)
             mapping = _collect_vault_mapping(clean_payload, vault)
-            response = _replace_assistant_strings(
-                response, lambda value: reconstruct(value, vault=mapping)[0]
+            restore_count = 0
+
+            def restore_and_count(value: str) -> str:
+                nonlocal restore_count
+                restore_count += sum(value.count(placeholder) for placeholder in mapping)
+                return reconstruct(value, vault=mapping)[0]
+
+            response = _replace_assistant_strings(response, restore_and_count)
+            final_findings = inspect_output(
+                "\n".join(_assistant_texts(response)), allowed_domains=settings.allowed_domains
             )
-            await asyncio.to_thread(
-                append_event,
-                settings.audit_path,
-                event="chat_request",
+            if final_findings:
+                raise PolicyBlocked(
+                    sorted({str(item["rule"]) for item in final_findings}),
+                    public_message=(
+                        "Reconstructed provider response blocked by Blue Ice Project egress policy"
+                    ),
+                )
+            await _safe_audit(
+                settings,
+                event=f"{event}_request",
                 outcome="allowed",
                 provider=settings.provider,
-                counts={"secrets_redacted": redacted_count},
-                latency_ms=0,
+                counts={"secrets_redacted": redacted_count, "secrets_restored": restore_count},
+                rules=[],
+                latency_ms=int((time.monotonic() - started) * 1000),
             )
             return response
         finally:
@@ -1048,6 +1155,17 @@ def create_app(
             vault.clear()
             raise
         return cleaned_payload, vault, redacted_count
+
+    def _enforce_restored_output(values: list[str]) -> None:
+        """Re-run the egress firewall after secret placeholders are restored."""
+        findings = inspect_output("\n".join(values), allowed_domains=settings.allowed_domains)
+        if findings:
+            raise PolicyBlocked(
+                sorted({str(item.get("rule", "egress_policy_block")) for item in findings}),
+                public_message=(
+                    "Reconstructed provider response blocked by Blue Ice Project egress policy"
+                ),
+            )
 
     def _secure_native_output(value: dict[str, Any] | bytes, prompt: str) -> dict[str, Any] | bytes:
         """Scan native JSON/SSE output, then apply the egress firewall before replay."""
@@ -1102,48 +1220,66 @@ def create_app(
             )
         return scanned
 
+    async def _translated_request(
+        request: Request,
+        *,
+        event: str,
+        to_chat: Any,
+        from_chat: Any,
+    ) -> Response:
+        """Serve an Anthropic/Gemini-shaped request through the selected provider."""
+        started = time.monotonic()
+        try:
+            missing = _missing_credential_response()
+            if missing is not None:
+                return missing
+            payload = await _read_json_object(request)
+            chat_payload = to_chat(payload)
+            translated = await _adapter_chat(chat_payload, event=event)
+            try:
+                return from_chat(payload, translated)
+            except (ValueError, KeyError, TypeError):
+                raise ProviderRequestError(
+                    "provider response could not be translated for this client"
+                ) from None
+        except AuditUnavailable:
+            raise
+        except Exception as exc:
+            return await _adapter_failure(
+                exc, event=event, provider=settings.provider, started=started
+            )
+
     @app.post("/v1/messages")
     async def anthropic_messages(request: Request) -> Response:
         if not settings.native_anthropic_enabled:
-            if not resolve_provider_key(settings):
-                return JSONResponse(
-                    status_code=501,
-                    content={
-                        "error": {
-                            "type": "not_implemented",
-                            "message": "Native Anthropic route is disabled",
-                        }
-                    },
-                )
+            # Default mode: translate through the configured provider's Chat route.
             denied = await require_local_auth(request)
             if denied:
                 return denied
-            try:
-                payload = await request.json()
-                translated = await _adapter_chat(anthropic_to_chat(payload))
+
+            def from_chat(payload: dict[str, Any], translated: dict[str, Any]) -> Response:
                 if payload.get("stream") is True:
                     return Response(
                         content=chat_to_anthropic_sse(translated, model=payload["model"]),
                         media_type="text/event-stream",
                     )
                 return JSONResponse(content=chat_to_anthropic(translated, model=payload["model"]))
-            except PolicyBlocked as exc:
-                return JSONResponse(
-                    status_code=403,
-                    content={"error": {"type": "aegis_policy_block", "message": str(exc)}},
-                )
-            except (ProviderRequestError, ValueError) as exc:
-                return JSONResponse(
-                    status_code=502,
-                    content={"error": {"type": "provider_error", "message": str(exc)}},
-                )
+
+            return await _translated_request(
+                request, event="anthropic", to_chat=anthropic_to_chat, from_chat=from_chat
+            )
+        # Native mode: fixed-destination pass-through to the Anthropic API.
         denied = await require_local_auth(request, ("authorization", "x-api-key"))
         if denied:
             return denied
+        started = time.monotonic()
         vault: SessionVault | None = None
         try:
-            payload = await request.json()
-            clean_payload, vault, _redacted_count = _secure_native_ingress(payload)
+            missing = _missing_credential_response("anthropic")
+            if missing is not None:
+                return missing
+            payload = await _read_json_object(request)
+            clean_payload, vault, redacted_count = _secure_native_ingress(payload)
             prompt = "\n".join(_all_strings(clean_payload))
             result = await forward_anthropic_messages(
                 clean_payload,
@@ -1154,75 +1290,34 @@ def create_app(
             )
             result = _secure_native_output(result, prompt)
             mapping = _collect_vault_mapping(clean_payload, vault)
+            response: Response
             if isinstance(result, bytes):
-                text = result.decode("utf-8", errors="replace")
-                findings = inspect_output(text, allowed_domains=settings.allowed_domains)
-                if findings:
-                    raise PolicyBlocked(
-                        [str(item.get("rule", "egress_policy_block")) for item in findings]
-                    )
-                replay = reconstruct(text, vault=mapping)[0].encode("utf-8")
-                await asyncio.to_thread(
-                    append_event,
-                    settings.audit_path,
-                    event="anthropic_request",
-                    outcome="allowed",
-                    provider="none",
-                    counts={},
-                    latency_ms=0,
+                replay_text = reconstruct(result.decode("utf-8", errors="replace"), vault=mapping)
+                _enforce_restored_output([replay_text[0]])
+                response = Response(
+                    content=replay_text[0].encode("utf-8"), media_type="text/event-stream"
                 )
-                return Response(content=replay, media_type="text/event-stream")
-            output = "\n".join(_all_strings(result))
-            findings = inspect_output(output, allowed_domains=settings.allowed_domains)
-            if findings:
-                raise PolicyBlocked(
-                    [str(item.get("rule", "egress_policy_block")) for item in findings]
+            else:
+                replay = _transform_strings(
+                    result, lambda value: reconstruct(value, vault=mapping)[0]
                 )
-            replay = _transform_strings(result, lambda value: reconstruct(value, vault=mapping)[0])
-            await asyncio.to_thread(
-                append_event,
-                settings.audit_path,
+                _enforce_restored_output(_all_strings(replay))
+                response = JSONResponse(content=replay)
+            await _safe_audit(
+                settings,
                 event="anthropic_request",
                 outcome="allowed",
-                provider="none",
-                counts={},
-                latency_ms=0,
+                provider="anthropic",
+                counts={"secrets_redacted": redacted_count},
+                rules=[],
+                latency_ms=int((time.monotonic() - started) * 1000),
             )
-            return JSONResponse(content=replay)
-        except PolicyBlocked as exc:
-            return JSONResponse(
-                status_code=403,
-                content={
-                    "error": {"type": "aegis_policy_block", "message": str(exc), "rules": exc.rules}
-                },
-            )
-        except ScannerUnavailable:
-            return JSONResponse(
-                status_code=503,
-                content={
-                    "error": {
-                        "type": "scanner_unavailable",
-                        "message": "Configured scanner is unavailable; request blocked",
-                    }
-                },
-            )
-        except (ValueError, ScanRejected) as exc:
-            return JSONResponse(
-                status_code=400, content={"error": {"type": "invalid_request", "message": str(exc)}}
-            )
-        except ProviderRequestError as exc:
-            return JSONResponse(
-                status_code=502, content={"error": {"type": "provider_error", "message": str(exc)}}
-            )
-        except Exception:
-            return JSONResponse(
-                status_code=503,
-                content={
-                    "error": {
-                        "type": "aegis_error",
-                        "message": "Blue Ice Project could not safely complete this request",
-                    }
-                },
+            return response
+        except AuditUnavailable:
+            raise
+        except Exception as exc:
+            return await _adapter_failure(
+                exc, event="anthropic", provider="anthropic", started=started
             )
         finally:
             if vault is not None:
@@ -1231,48 +1326,40 @@ def create_app(
     @app.post("/v1beta/models/{model}:generateContent")
     @app.post("/v1beta/models/{model}:streamGenerateContent")
     async def gemini_generate_content(model: str, request: Request) -> Response:
+        # Gemini selects streaming by endpoint path, not by a body field.
+        stream = request.url.path.endswith(":streamGenerateContent")
         if not settings.native_gemini_enabled:
-            if not resolve_provider_key(settings):
-                return JSONResponse(
-                    status_code=501,
-                    content={
-                        "error": {
-                            "type": "not_implemented",
-                            "message": "Native Gemini route is disabled",
-                        }
-                    },
-                )
+            # Default mode: translate through the configured provider's Chat route.
             denied = await require_local_auth(request)
             if denied:
                 return denied
-            try:
-                payload = await request.json()
-                payload["model"] = model
-                translated = await _adapter_chat(gemini_to_chat(payload))
-                if payload.get("stream") is True:
+
+            def to_chat(payload: dict[str, Any]) -> dict[str, Any]:
+                return gemini_to_chat({**payload, "model": model})
+
+            def from_chat(_payload: dict[str, Any], translated: dict[str, Any]) -> Response:
+                if stream:
                     return Response(
                         content=chat_to_gemini_sse(translated), media_type="text/event-stream"
                     )
                 return JSONResponse(content=chat_to_gemini(translated))
-            except PolicyBlocked as exc:
-                return JSONResponse(
-                    status_code=403,
-                    content={"error": {"type": "aegis_policy_block", "message": str(exc)}},
-                )
-            except (ProviderRequestError, ValueError) as exc:
-                return JSONResponse(
-                    status_code=502,
-                    content={"error": {"type": "provider_error", "message": str(exc)}},
-                )
+
+            return await _translated_request(
+                request, event="gemini", to_chat=to_chat, from_chat=from_chat
+            )
+        # Native mode: fixed-destination pass-through to the Gemini API.
         denied = await require_local_auth(request, ("authorization", "x-goog-api-key"))
         if denied:
             return denied
+        started = time.monotonic()
         vault: SessionVault | None = None
         try:
-            payload = await request.json()
-            clean_payload, vault, _redacted_count = _secure_native_ingress(payload)
+            missing = _missing_credential_response("google")
+            if missing is not None:
+                return missing
+            payload = await _read_json_object(request)
+            clean_payload, vault, redacted_count = _secure_native_ingress(payload)
             prompt = "\n".join(_all_strings(clean_payload))
-            stream = request.url.path.endswith(":streamGenerateContent")
             result = await forward_gemini_generate_content(
                 model,
                 clean_payload,
@@ -1283,10 +1370,10 @@ def create_app(
             )
             result = _secure_native_output(result, prompt)
             mapping = _collect_vault_mapping(clean_payload, vault)
+            response: Response
             if isinstance(result, bytes):
                 text = reconstruct(result.decode("utf-8"), vault=mapping)[0]
-                if inspect_output(text, allowed_domains=settings.allowed_domains):
-                    raise PolicyBlocked(["egress_policy_block"])
+                _enforce_restored_output([text])
                 normalized: list[str] = []
                 for line in text.splitlines():
                     if line.startswith("data: "):
@@ -1297,51 +1384,30 @@ def create_app(
                         except json.JSONDecodeError:
                             pass
                     normalized.append(line)
-                return Response(
+                response = Response(
                     content=("\n".join(normalized) + "\n\n").encode(),
                     media_type="text/event-stream",
                 )
-            restored = _transform_strings(
-                result, lambda value: reconstruct(value, vault=mapping)[0]
+            else:
+                restored = _transform_strings(
+                    result, lambda value: reconstruct(value, vault=mapping)[0]
+                )
+                _enforce_restored_output(_all_strings(restored))
+                response = JSONResponse(content=restored)
+            await _safe_audit(
+                settings,
+                event="gemini_request",
+                outcome="allowed",
+                provider="google",
+                counts={"secrets_redacted": redacted_count},
+                rules=[],
+                latency_ms=int((time.monotonic() - started) * 1000),
             )
-            if inspect_output(
-                "\n".join(_all_strings(restored)), allowed_domains=settings.allowed_domains
-            ):
-                raise PolicyBlocked(["egress_policy_block"])
-            return JSONResponse(content=restored)
-        except PolicyBlocked as exc:
-            return JSONResponse(
-                status_code=403,
-                content={"error": {"type": "aegis_policy_block", "message": str(exc)}},
-            )
-        except ScannerUnavailable:
-            return JSONResponse(
-                status_code=503,
-                content={
-                    "error": {
-                        "type": "scanner_unavailable",
-                        "message": "Configured scanner is unavailable; request blocked",
-                    }
-                },
-            )
-        except (ValueError, ScanRejected) as exc:
-            return JSONResponse(
-                status_code=400, content={"error": {"type": "invalid_request", "message": str(exc)}}
-            )
-        except ProviderRequestError as exc:
-            return JSONResponse(
-                status_code=502, content={"error": {"type": "provider_error", "message": str(exc)}}
-            )
-        except Exception:
-            return JSONResponse(
-                status_code=503,
-                content={
-                    "error": {
-                        "type": "aegis_error",
-                        "message": "Blue Ice Project could not safely complete this request",
-                    }
-                },
-            )
+            return response
+        except AuditUnavailable:
+            raise
+        except Exception as exc:
+            return await _adapter_failure(exc, event="gemini", provider="google", started=started)
         finally:
             if vault is not None:
                 vault.clear()
