@@ -1,22 +1,22 @@
 <div align="center">
   <img src="assets/frostgate-logo.png" alt="Frostgate logo" width="176" />
-  <h1>Project blue ice </h1>
-  <p>A local OpenAI-compatible privacy gateway for coding agents</p>
+  <h1>Frostgate</h1>
+  <p>A local privacy gateway for AI coding agents</p>
   <p>
     <img src="https://img.shields.io/badge/Python-3.12%2B-3776AB?logo=python&logoColor=white" alt="Python 3.12 or newer" />
     <img src="https://img.shields.io/badge/Node.js-20%2B-339933?logo=nodedotjs&logoColor=white" alt="Node.js 20 or newer for the TypeScript CLI" />
-    <a href="https://github.com/EliisWilis/blu-ice-project/actions/workflows/ci.yml"><img src="https://github.com/EliisWilis/blu-ice-project/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status" /></a>
+    <a href="https://github.com/EliisWilis/blue-ice-project/actions/workflows/ci.yml"><img src="https://github.com/EliisWilis/blue-ice-project/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status" /></a>
     <img src="https://img.shields.io/badge/License-MIT-007EC6" alt="MIT License" />
     <img src="https://img.shields.io/badge/Status-Alpha-orange" alt="Alpha software" />
     <a href="#offline-demo"><img src="https://img.shields.io/badge/Demo-offline%20run-blue" alt="Run the offline demo" /></a>
-    <a href="https://github.com/EliisWilis/blu-ice-project/stargazers"><img src="https://img.shields.io/github/stars/EliisWilis/blu-ice-project?style=flat&amp;cacheSeconds=300" alt="GitHub stars" /></a>
+    <a href="https://github.com/EliisWilis/blue-ice-project/stargazers"><img src="https://img.shields.io/github/stars/EliisWilis/blue-ice-project?style=flat&amp;cacheSeconds=300" alt="GitHub stars" /></a>
   </p>
   <p>
     <a href="https://m8ven.ai/mcp/eliiswilis-frostgate-mgg3ka?s=readme"><img src="https://m8ven.ai/badge/mcp/eliiswilis-frostgate-mgg3ka?v=dc2b4bceaed7038aa3650b36f05f168c" alt="M8ven Score" /></a>
   </p>
 </div>
 
-Frostgate is an early-stage local proxy that sits between a coding client and one explicitly selected AI provider. It offers bounded, configurable checks for requests and responses. It is defense in depth, not a complete security boundary, sandbox, certified gateway, or guarantee of confidentiality or zero data retention.
+Frostgate is an early-stage local gateway for AI coding agents, designed to help reduce accidental user-data exposure through bounded, configurable checks on supported requests and responses. It routes traffic to one explicitly selected AI provider. It is defense in depth, not a complete security boundary, sandbox, certified gateway, or guarantee of confidentiality or zero data retention.
 
 ## Highlights
 
@@ -176,6 +176,7 @@ Frostgate reduces accidental disclosure; it does not make provider-bound prompts
 - **Keep the two credentials separate.** The upstream provider key stays in the Frostgate service environment or OS keyring. Agents receive only the local Frostgate bearer token from `~/.frostgate/local-token`, which is created as an owner-only file.
 - **Filter before forwarding.** Recognized file-path references are checked against the configured project root and `.privacyignore`. Recognized secrets are replaced with request-scoped placeholders before the request leaves the machine, then exact placeholders are restored only after response checks.
 - **Bound the request and response.** Request and response byte limits, buffered inspection, optional local scanning, and heuristic egress checks are applied before delivery. The local scanner is disabled by default; when enabled, a scan failure blocks the request.
+- **Opt in to encoded-secret checking.** `encoded_secret_check_enabled` defaults to `false`; when enabled it blocks buffered output matching request-scoped plaintext or supported Base64/Base64URL, hex, and percent-encoded forms, including after native Anthropic/Gemini placeholder reconstruction. The matcher has explicit candidate and value-size limits, so it can miss transformed, segmented, or over-limit values and is not proof of exfiltration.
 - **Keep local state local.** Audit records are bounded, owner-only, and metadata-only by design: prompts, provider responses, API keys, and reversible secret mappings are not intended to be logged. A failed audit write withholds the response instead of silently dropping the event.
 - **Know what still leaves.** Redaction is heuristic and incomplete. Remaining prompt and response content is sent to the selected provider and is subject to that provider's retention policy. Local metadata-only audit does not mean zero upstream retention. Loopback HTTP is not a boundary against a same-user process that can read the local token.
 - **Do not commit private files.** Keep the generated policy, local token, audit log, and `.privacyignore` decisions out of version control. If the local token is exposed, stop the service and generate a new one.
@@ -321,7 +322,9 @@ frostgate provider add vendorx \
 
 Select the active upstream on the Frostgate service, not separately in each agent. For example, `frostgate provider use openrouter --model openrouter/auto` routes requests from every local agent through that configured OpenRouter destination. The agent's model ID must be accepted by the active provider. The current router uses one selected upstream at a time; it does not provide per-agent upstream routing, key rotation, cross-provider fallback, or automatic failover. After changing providers, set that provider's key in the service environment or keyring and restart `frostgate start`.
 
-The example policy [`config.example.yaml`](config.example.yaml) contains no API keys. Defaults include a 2,000,000-byte request limit, an 8,000,000-byte response limit, local auth enabled, registry checks disabled, and the local scanner disabled. Optional fields include `allowed_domains`, custom providers, audit/token paths, and the project root. Use a private config file; never add credentials to YAML.
+The example policy [`config.example.yaml`](config.example.yaml) contains no API keys. Defaults include a 2,000,000-byte request limit, an 8,000,000-byte response limit, local auth enabled, registry checks disabled, the local scanner disabled, and the encoded-secret output check disabled. Optional fields include `allowed_domains`, custom providers, audit/token paths, and the project root. Use a private config file; never add credentials to YAML.
+
+`encoded_secret_check_enabled` is an opt-in, fail-closed check on buffered output. When true, Frostgate compares request-scoped secret values against plaintext and Base64/Base64URL, hex, and percent-encoded forms, including after placeholder reconstruction on Chat, Responses, and native Anthropic/Gemini JSON/SSE paths. It caps the request-scoped secret set at 64 values of at most 4,096 UTF-8 bytes each; decoded candidate tokens are at most 8,192 characters for Base64/hex and 4,096 percent-encoded bytes (12,288 characters). Secret values shorter than 8 characters and over-limit tokens/values are not checked, so false negatives remain possible. A match withholds the response; it is a heuristic signal, not proof of provider exfiltration. The capability endpoint reports whether this control is enabled.
 
 ### Model discovery for agents
 
@@ -525,12 +528,12 @@ The project was audited against a 20-module target. **None of the 20 modules is 
 | 14 | ZDR routing and quota radar | Partial | Direct routing and bounded same-provider retries; no ZDR guarantee, key rotation, cross-provider fallback, or integrated quota radar. |
 | 15 | Hallucinated-package guard | Partial | Optional response-text checks for PyPI/npm; does not intercept actual install commands. |
 | 16 | Semantic egress firewall | Partial | Integrated heuristic checks on buffered output; not an execution sandbox. |
-| 17 | Encoded-secret smuggling detector | Missing | No Base64/hex output comparison detector. |
+| 17 | Encoded-secret smuggling detector | Partial | Opt-in bounded comparison against request-scoped plaintext/Base64/hex/percent values; only supported forms and sizes are checked, so this is not exhaustive. |
 | 18 | Git snapshot and rollback | Missing | No workspace snapshot/rollback or filesystem write control. |
 | 19 | De-anonymizer and transparency audit | Partial | Exact secret placeholders can be restored; other mapping types are not wired into the app. |
 | 20 | Cryptographic output provenance signer | Missing | No output signing or provenance verification. |
 
-See the full [security module matrix](docs/security-module-matrix.md) for evidence, limitations, and follow-up priorities. Do not advertise this project as “20/20 modules complete,” a zero-trust sandbox, or a differential-privacy system.
+See the full [security module matrix](docs/security-module-matrix.md) for evidence, limitations, and follow-up priorities. The current matrix contains 13 partial and 7 missing modules; Modules 1, 2, 8, and 9 have explicit deferred/do-not-implement decisions, and no module is complete. Do not advertise this project as “20/20 modules complete,” a zero-trust sandbox, or a differential-privacy system.
 
 ## Security, privacy, and operational limits
 
@@ -570,6 +573,7 @@ The Node package can also be linked locally as `frostgate-node` with `npm link`.
 - [Issue backlog: skills and tools](docs/issue-backlog.md)
 - [Security review](docs/security-review.md)
 - [20-module security matrix](docs/security-module-matrix.md)
+- [Encoded-secret guard handoff and validation](docs/handoff-encoded-secret-guard.md)
 - [Agent integration guide](docs/agent-integrations.md)
 - [Codex gateway/protocol research](docs/codex-gateway-research.md)
 - [A2A protocol reference and implementation boundary](docs/a2a-reference.md)

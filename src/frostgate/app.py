@@ -1593,14 +1593,22 @@ def create_app(
                         [str(item.get("rule", "egress_policy_block")) for item in findings]
                     )
                 replay = reconstruct(text, vault=mapping)[0].encode("utf-8")
+                replay_text = replay.decode("utf-8", errors="replace")
                 final_findings = inspect_final_output(
-                    replay.decode("utf-8", errors="replace"),
+                    replay_text,
                     allowed_domains=settings.allowed_domains,
                     reconstructed=True,
                 )
+                if settings.encoded_secret_check_enabled:
+                    final_findings.extend(find_encoded_secrets(replay_text, vault.secret_values()))
                 if final_findings:
                     raise PolicyBlocked(
-                        [str(item.get("rule", "egress_policy_block")) for item in final_findings]
+                        sorted(
+                            {
+                                str(item.get("rule", "egress_policy_block"))
+                                for item in final_findings
+                            }
+                        )
                     )
                 await asyncio.to_thread(
                     append_event,
@@ -1623,14 +1631,19 @@ def create_app(
                     [str(item.get("rule", "egress_policy_block")) for item in findings]
                 )
             replay = _transform_strings(result, lambda value: reconstruct(value, vault=mapping)[0])
+            final_output = "\n".join(_all_strings(replay))
             final_findings = inspect_final_output(
-                "\n".join(_all_strings(replay)),
+                final_output,
                 allowed_domains=settings.allowed_domains,
                 reconstructed=True,
             )
+            if settings.encoded_secret_check_enabled:
+                final_findings.extend(find_encoded_secrets(final_output, vault.secret_values()))
             if final_findings:
                 raise PolicyBlocked(
-                    [str(item.get("rule", "egress_policy_block")) for item in final_findings]
+                    sorted(
+                        {str(item.get("rule", "egress_policy_block")) for item in final_findings}
+                    )
                 )
             await asyncio.to_thread(
                 append_event,
@@ -1745,6 +1758,10 @@ def create_app(
             mapping = _collect_vault_mapping(clean_payload, vault)
             if isinstance(result, bytes):
                 text = reconstruct(result.decode("utf-8"), vault=mapping)[0]
+                if settings.encoded_secret_check_enabled:
+                    findings = find_encoded_secrets(text, vault.secret_values())
+                    if findings:
+                        raise PolicyBlocked(sorted({str(item["rule"]) for item in findings}))
                 if inspect_output(text, allowed_domains=settings.allowed_domains):
                     raise PolicyBlocked(["egress_policy_block"])
                 normalized: list[str] = []
@@ -1766,15 +1783,24 @@ def create_app(
             restored = _transform_strings(
                 result, lambda value: reconstruct(value, vault=mapping)[0]
             )
-            if inspect_output(
-                "\n".join(_all_strings(restored)), allowed_domains=settings.allowed_domains
-            ):
+            final_output = "\n".join(_all_strings(restored))
+            if settings.encoded_secret_check_enabled:
+                findings = find_encoded_secrets(final_output, vault.secret_values())
+                if findings:
+                    raise PolicyBlocked(sorted({str(item["rule"]) for item in findings}))
+            if inspect_output(final_output, allowed_domains=settings.allowed_domains):
                 raise PolicyBlocked(["egress_policy_block"])
             return JSONResponse(content=restored, headers=provenance_headers(body=restored))
         except PolicyBlocked as exc:
             return JSONResponse(
                 status_code=403,
-                content={"error": {"type": "frostgate_policy_block", "message": str(exc)}},
+                content={
+                    "error": {
+                        "type": "frostgate_policy_block",
+                        "message": str(exc),
+                        "rules": exc.rules,
+                    }
+                },
             )
         except ScannerUnavailable:
             return JSONResponse(

@@ -1,10 +1,10 @@
 """Encoded-secret smuggling detection (Module 17).
 
-Model output can contain Base64, hexadecimal, or percent-encoded copies of
-credentials that ingress redaction withheld from the provider. This helper
-compares buffered output against the request-scoped secret values still held in
-the in-memory vault. It reports only rule names and offsets, never the secret or
-its encoding, and performs no network or file operations.
+Model output can contain plaintext, Base64, hexadecimal, or percent-encoded
+copies of credentials that ingress redaction withheld from the provider. This
+helper compares buffered output against request-scoped secret values still held
+in the in-memory vault. It reports only rule names and offsets, never the secret
+or its encoding, and performs no network or file operations.
 
 Detection is intentionally an observation, not proof of exfiltration: a match
 can still be coincidental, and unencoded or novel encodings may be missed.
@@ -22,10 +22,20 @@ from urllib.parse import unquote
 __all__ = ["find_encoded_secrets"]
 
 _MIN_SECRET_LENGTH = 8
+_MAX_SECRET_BYTES = 4096
 _MAX_CANDIDATES = 4096
-_BASE64_TOKEN = re.compile(r"[A-Za-z0-9+/_-]{8,}={0,2}")
-_HEX_TOKEN = re.compile(r"\b[0-9a-fA-F]{16,}\b")
-_PERCENT_RUN = re.compile(r"(?:%[0-9A-Fa-f]{2}){4,}")
+_MAX_TOKEN_CHARS = 8192
+_MAX_PERCENT_TRIPLETS = 4096
+_BASE64_TOKEN = re.compile(
+    rf"(?<![A-Za-z0-9+/_=-])(?:[A-Za-z0-9+/_-]{{8,{_MAX_TOKEN_CHARS}}}|"
+    rf"[A-Za-z0-9+/_-]{{8,{_MAX_TOKEN_CHARS - 2}}}={{1,2}})"
+    rf"(?![A-Za-z0-9+/_=-])"
+)
+_HEX_TOKEN = re.compile(rf"(?<![0-9a-fA-F])[0-9a-fA-F]{{16,{_MAX_TOKEN_CHARS}}}(?![0-9a-fA-F])")
+_PERCENT_RUN = re.compile(
+    rf"(?<!%[0-9A-Fa-f]{{2}})(?:%[0-9A-Fa-f]{{2}})"
+    rf"{{4,{_MAX_PERCENT_TRIPLETS}}}(?!%[0-9A-Fa-f]{{2}})"
+)
 
 
 def _secret_candidates(secrets: Iterable[str]) -> tuple[str, ...]:
@@ -35,7 +45,10 @@ def _secret_candidates(secrets: Iterable[str]) -> tuple[str, ...]:
         if not isinstance(value, str):
             continue
         stripped = value.strip()
-        if len(stripped) >= _MIN_SECRET_LENGTH:
+        if (
+            len(stripped) >= _MIN_SECRET_LENGTH
+            and len(stripped.encode("utf-8")) <= _MAX_SECRET_BYTES
+        ):
             seen[stripped] = None
         if len(seen) >= 64:
             break
@@ -86,6 +99,21 @@ def find_encoded_secrets(text: str, secrets: Iterable[str]) -> list[dict[str, ob
 
     findings: list[dict[str, object]] = []
     checked = 0
+
+    # Exact plaintext comparison catches a value restored from a placeholder.
+    for secret in candidates:
+        start = text.find(secret)
+        if start >= 0:
+            findings.append(
+                {
+                    "category": "encoded_secret",
+                    "rule": "encoded_secret_plaintext",
+                    "severity": "high",
+                    "start": start,
+                    "end": start + len(secret),
+                    "message": "Output contains a request-scoped secret value.",
+                }
+            )
 
     # Direct comparison against precomputed encodings is cheap and precise.
     encoded_needles: list[tuple[bytes, str]] = []

@@ -14,7 +14,10 @@ registry_checks: false
 registry_cache_path: /home/your-user/.frostgate/registry-cache.sqlite
 local_scan_enabled: false
 injection_guard_enabled: true
-encoded_secret_check_enabled: true
+# Optional bounded check of buffered output against request-scoped secret values.
+# When enabled, matching plaintext/Base64/hex/percent output is withheld.
+# Default off; this heuristic is not proof of provider exfiltration.
+encoded_secret_check_enabled: false
 provenance_signing_enabled: false
 # Create with `frostgate provenance keygen`; must stay an owner-only file.
 provenance_key_path: /home/your-user/.frostgate/provenance-key

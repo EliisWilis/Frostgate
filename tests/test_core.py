@@ -493,6 +493,7 @@ def test_native_protocol_flags_default_off_and_provider_credentials_are_isolated
     assert settings.native_gemini_enabled is False
     assert settings.mcp_enabled is False
     assert settings.a2a_enabled is False
+    assert settings.encoded_secret_check_enabled is False
 
     monkeypatch.setenv("FROSTGATE_ANTHROPIC_API_KEY", "anthropic-only-key")
     monkeypatch.setenv("FROSTGATE_GOOGLE_API_KEY", "google-only-key")
@@ -507,6 +508,7 @@ def test_native_protocol_flags_default_off_and_provider_credentials_are_isolated
             "native_gemini_enabled": True,
             "mcp_enabled": True,
             "a2a_enabled": True,
+            "encoded_secret_check_enabled": True,
         }
     )
     config_path.write_text(yaml.safe_dump(config), encoding="utf-8")
@@ -515,6 +517,7 @@ def test_native_protocol_flags_default_off_and_provider_credentials_are_isolated
     assert enabled.native_gemini_enabled is True
     assert enabled.mcp_enabled is True
     assert enabled.a2a_enabled is True
+    assert enabled.encoded_secret_check_enabled is True
 
 
 def test_traffic_jitter_defaults_off_and_loads(tmp_path: Path):

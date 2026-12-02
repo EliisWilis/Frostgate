@@ -129,6 +129,19 @@ async def _models_request(app, headers=None):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("enabled", [False, True])
+async def test_capabilities_report_encoded_secret_guard_state(settings, enabled):
+    settings = replace(settings, encoded_secret_check_enabled=enabled)
+    app = create_app(settings, http_client=FakeProvider())
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        response = await client.get("/v1/frostgate/capabilities")
+
+    assert response.status_code == 200
+    assert response.json()["security"]["encoded_secret_check"] is enabled
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("endpoint", ["chat", "responses", "models"])
 async def test_local_auth_rejects_protected_routes_before_provider(settings, endpoint):
     token = "local-test-token-with-more-than-32-characters"
@@ -255,6 +268,26 @@ async def test_pipeline_redacts_basic_auth_before_provider(settings, monkeypatch
     sent = json.dumps(provider.calls[0][1]["json"])
     assert credential not in sent
     assert "__FROSTGATE_SEC_" in sent
+
+
+@pytest.mark.asyncio
+async def test_chat_egress_guard_blocks_restored_plaintext_secret(settings, monkeypatch):
+    monkeypatch.setenv("FROSTGATE_GROQ_API_KEY", "synthetic-provider-key")
+    settings = replace(settings, encoded_secret_check_enabled=True)
+    provider = FakeProvider()
+    app = create_app(settings, http_client=provider)
+    app.state.http_client = provider
+    secret = "sk-proj-ABCDEFGHIJKLMNOPQRSTUV"
+
+    response = await _request(
+        app,
+        {"model": "test-model", "messages": [{"role": "user", "content": secret}]},
+    )
+
+    assert response.status_code == 403
+    assert "encoded_secret_plaintext" in response.json()["error"]["rules"]
+    assert secret not in response.text
+    assert secret not in settings.audit_path.read_text(encoding="utf-8")
 
 
 @pytest.mark.asyncio
@@ -431,6 +464,34 @@ async def test_responses_json_redacts_input_preserves_continuation_and_audits(
     assert secret not in audit_text
     assert "openai-test-key" not in audit_text
     assert '"event":"response_request"' in audit_text
+
+
+@pytest.mark.asyncio
+async def test_responses_egress_guard_blocks_restored_plaintext_secret(settings, monkeypatch):
+    monkeypatch.setenv("FROSTGATE_OPENAI_API_KEY", "synthetic-openai-key")
+    settings = replace(settings, provider="openai", encoded_secret_check_enabled=True)
+    result = {
+        "id": "resp_synthetic",
+        "object": "response",
+        "status": "completed",
+        "output": [
+            {
+                "type": "message",
+                "content": [{"type": "output_text", "text": "Echo __FROSTGATE_SEC_001__"}],
+            }
+        ],
+    }
+    provider = FakeResponsesProvider(json.dumps(result).encode())
+    app = create_app(settings, http_client=provider)
+    app.state.http_client = provider
+    secret = "sk-proj-ABCDEFGHIJKLMNOPQRSTUV"
+
+    response = await _responses_request(app, {"model": "test-model", "input": f"Return {secret}"})
+
+    assert response.status_code == 403
+    assert "encoded_secret_plaintext" in response.json()["error"]["rules"]
+    assert secret not in response.text
+    assert secret not in settings.audit_path.read_text(encoding="utf-8")
 
 
 @pytest.mark.asyncio

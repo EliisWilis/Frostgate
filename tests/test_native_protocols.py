@@ -262,6 +262,64 @@ async def test_gemini_stream_is_buffered_checked_and_replayed_as_native_sse(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("protocol", ["anthropic", "gemini"])
+@pytest.mark.parametrize("stream", [False, True])
+async def test_native_routes_block_secret_restored_after_output_reconstruction(
+    base_settings, monkeypatch, protocol, stream
+):
+    secret = "sk-proj-ABCDEFGHIJKLMNOPQRSTUV"
+    placeholder = "__FROSTGATE_SEC_001__"
+    settings = replace(base_settings, encoded_secret_check_enabled=True)
+
+    if protocol == "anthropic":
+        monkeypatch.setenv("FROSTGATE_ANTHROPIC_API_KEY", "synthetic-anthropic-key")
+        path = "/v1/messages"
+        payload = {
+            "model": "claude-test",
+            "max_tokens": 80,
+            "messages": [{"role": "user", "content": secret}],
+            "stream": stream,
+        }
+        if stream:
+            event = {
+                "type": "content_block_delta",
+                "index": 0,
+                "delta": {"type": "text_delta", "text": placeholder},
+            }
+            body = f"event: content_block_delta\ndata: {json.dumps(event)}\n\n".encode()
+            provider = NativeProvider(body, "text/event-stream")
+        else:
+            response_data = {
+                "type": "message",
+                "id": "msg_synthetic",
+                "role": "assistant",
+                "model": "claude-test",
+                "content": [{"type": "text", "text": placeholder}],
+                "stop_reason": "end_turn",
+            }
+            provider = NativeProvider(json.dumps(response_data).encode())
+    else:
+        monkeypatch.setenv("FROSTGATE_GOOGLE_API_KEY", "synthetic-google-key")
+        suffix = ":streamGenerateContent" if stream else ":generateContent"
+        path = f"/v1beta/models/gemini-test{suffix}"
+        payload = {"contents": [{"role": "user", "parts": [{"text": secret}]}]}
+        response_data = {
+            "candidates": [{"content": {"role": "model", "parts": [{"text": placeholder}]}}]
+        }
+        if stream:
+            body = f"data: {json.dumps(response_data)}\n\n".encode()
+            provider = NativeProvider(body, "text/event-stream")
+        else:
+            provider = NativeProvider(json.dumps(response_data).encode())
+
+    response = await _post(_app(settings, provider), path, payload)
+
+    assert response.status_code == 403
+    assert "encoded_secret_plaintext" in response.json()["error"]["rules"]
+    assert secret not in response.text
+
+
+@pytest.mark.asyncio
 async def test_native_routes_are_disabled_by_default_policy(base_settings):
     settings = replace(base_settings, native_anthropic_enabled=False)
     provider = NativeProvider(b"{}")

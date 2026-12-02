@@ -1,22 +1,22 @@
 # Frostgate launch playbook
 
-Repository: <https://github.com/EliisWilis/blu-ice-project>
+Repository: <https://github.com/EliisWilis/blue-ice-project>
 
 This is a launch kit for the current project, not a promise of GitHub Trending placement or a prediction of engagement. The schedule assumes an Indonesian/SEA-first audience and uses WIB (UTC+7). Shift the social windows to the target audience's local time if most intended users are elsewhere.
 
 ## Project facts to keep consistent
 
-Frostgate is an alpha, loopback-only OpenAI-compatible gateway for coding agents. It routes requests to one explicitly selected provider and keeps that provider credential in the gateway process or OS keyring instead of each agent's provider settings. It can expose a compatible upstream model catalog through authenticated `GET /v1/models` and apply configurable request/response checks.
+Frostgate is an alpha, loopback-only gateway for AI coding agents, designed to help reduce accidental user-data exposure with bounded, configurable checks on supported requests and responses. It routes requests to one explicitly selected provider and keeps that provider credential in the gateway process or OS keyring instead of each agent's provider settings. It can expose a compatible upstream model catalog through authenticated `GET /v1/models`.
 
-The core service uses Python 3.12+, FastAPI, HTTPX, PyYAML, Typer, and keyring. The optional terminal client is TypeScript 5.6+ on Node.js 20+. Built-in Chat Completions destinations include OpenAI, OpenRouter, Groq, Google, Cerebras, and loopback-only Ollama; trusted OpenAI-compatible Bearer-auth endpoints can also be registered. Native Anthropic Messages and Gemini APIs need dedicated adapters and are not currently supported by the generic route.
+The core service uses Python 3.12+, FastAPI, HTTPX, PyYAML, Typer, and keyring. The optional terminal client is TypeScript 5.6+ on Node.js 20+. Built-in Chat Completions destinations include OpenAI, OpenRouter, Groq, Google, Cerebras, and loopback-only Ollama; trusted OpenAI-compatible Bearer-auth endpoints can also be registered. Opt-in native Anthropic Messages and Gemini adapters handle only mapped subsets; those protocols do not use the generic Chat Completions route.
 
-Keep the boundaries visible in every announcement: this is defense in depth, not an OS sandbox, not a certification, and not a zero-retention guarantee. Provider data that remains after configured checks is still sent to the selected provider. The project is alpha, and individual agent compatibility is not certified.
+Keep the boundaries visible in every announcement: the checks help reduce accidental exposure but do not guarantee that user data is protected; this is defense in depth, not an OS sandbox, not a certification, and not a zero-retention guarantee. Provider data that remains after configured checks is still sent to the selected provider. The project is alpha, and individual agent compatibility is not certified.
 
 ## GitHub About metadata
 
-**Description (86 characters):**
+**Description (100 characters):**
 
-> Local OpenAI-compatible AI gateway for coding agents with configurable privacy checks.
+> Local AI gateway for coding agents with configurable checks to help reduce accidental data exposure.
 
 **Recommended Topics (exactly seven):**
 
@@ -38,7 +38,7 @@ These are proposed product ideas, not current features or growth hacks. Keep the
 
 **1. The problem.** Explain the friction of configuring several coding clients and why separating the local client token from the upstream provider key is a useful control. Avoid claiming that a local proxy prevents all data exposure.
 
-**2. What the project does—and does not do.** Introduce Frostgate as an alpha, loopback-only OpenAI-compatible gateway. State that it selects one configured provider, does not automatically fail over, and does not translate native Anthropic or Gemini protocols.
+**2. What the project does—and does not do.** Introduce Frostgate as an alpha, loopback-only gateway for AI coding agents that applies bounded, configurable checks to supported requests and responses. State that it selects one configured provider and does not automatically fail over. Explain that the opt-in Anthropic/Gemini adapters map only supported subsets and do not make the generic Chat Completions route natively compatible with those protocols.
 
 **3. The request path.** Walk through local bearer authentication, request-size bounds, configured checks, the selected provider call, response inspection, and metadata-only audit events. Explain that responses are buffered before delivery and that heuristics can miss or block content.
 
@@ -65,7 +65,7 @@ The gateway's production forwarding code receives its HTTP client through the ap
 
 **7. What is next.** Invite help with provider documentation, model-list behavior, and narrowly scoped tests. Ask contributors to use synthetic credentials and avoid posting private prompts or keys.
 
-**Closing CTA:** If the approach is useful, please star [Frostgate](https://github.com/EliisWilis/blu-ice-project), try the offline demo, and open a focused issue with reproducible feedback. A star is appreciated, never required for support.
+**Closing CTA:** If the approach is useful, please star [Frostgate](https://github.com/EliisWilis/blue-ice-project), try the offline demo, and open a focused issue with reproducible feedback. A star is appreciated, never required for support.
 
 ## 24-hour launch plan (WIB)
 
@@ -104,7 +104,7 @@ Frostgate is an alpha, loopback-only OpenAI-compatible gateway with one explicit
 
 **4 — Link and feedback**
 
-MIT-licensed source: https://github.com/EliisWilis/blu-ice-project. If it looks useful, try the offline demo, star the repo, or share a reproducible provider/agent compatibility result. Contributions and careful feedback are welcome.
+MIT-licensed source: https://github.com/EliisWilis/blue-ice-project. If it looks useful, try the offline demo, star the repo, or share a reproducible provider/agent compatibility result. Contributions and careful feedback are welcome.
 
 ## LinkedIn post
 
@@ -116,7 +116,7 @@ I added an offline demonstration so people can try the request path without an A
 
 This is alpha software and defense in depth—not a sandbox, certification, or zero-retention promise. Remaining request content is still sent to the configured provider, and individual agent compatibility needs verification.
 
-If you work on coding agents or OpenAI-compatible gateways, I would value feedback on the setup guide, model discovery, and protocol edge cases. The repository is MIT-licensed: https://github.com/EliisWilis/blu-ice-project
+If you work on coding agents or OpenAI-compatible gateways, I would value feedback on the setup guide, model discovery, and protocol edge cases. The repository is MIT-licensed: https://github.com/EliisWilis/blue-ice-project
 
 ## Reddit feedback request
 
@@ -124,7 +124,7 @@ I built Frostgate, an alpha local OpenAI-compatible gateway for coding agents. I
 
 I am looking for feedback on the setup path and on which agent/provider combinations would be most useful to test next. This is not a sandbox or a zero-retention guarantee; the README lists the current limits. I am the project author, and I will follow this community's self-promotion rules.
 
-Project: https://github.com/EliisWilis/blu-ice-project
+Project: https://github.com/EliisWilis/blue-ice-project
 
 ## Discord / Telegram feedback request
 
@@ -132,7 +132,7 @@ Hi, I built Frostgate, an alpha local gateway for coding agents using OpenAI-com
 
 If project sharing is allowed in this channel, could you take a look at the quick start and tell me where setup is unclear? I would also appreciate reproducible feedback about one specific agent/provider combination. It is defense in depth, not a sandbox or a zero-retention promise.
 
-https://github.com/EliisWilis/blu-ice-project
+https://github.com/EliisWilis/blue-ice-project
 
 ## Show HN and Awesome List copy
 

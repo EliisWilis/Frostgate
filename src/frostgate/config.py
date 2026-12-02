@@ -72,7 +72,7 @@ class Settings:
     agentic_max_steps: int = 6
     agentic_max_file_bytes: int = 200_000
     injection_guard_enabled: bool = True
-    encoded_secret_check_enabled: bool = True
+    encoded_secret_check_enabled: bool = False
     provenance_signing_enabled: bool = False
     provenance_key_path: Path | None = None
     registry_cache_path: Path | None = None
@@ -109,7 +109,7 @@ def default_config(home: Path | None = None) -> dict[str, Any]:
         "agentic_max_steps": 6,
         "agentic_max_file_bytes": 200_000,
         "injection_guard_enabled": True,
-        "encoded_secret_check_enabled": True,
+        "encoded_secret_check_enabled": False,
         "provenance_signing_enabled": False,
         "traffic_jitter_enabled": False,
         "traffic_jitter_min_ms": 0,
@@ -371,7 +371,9 @@ def load_settings(config_path: str | os.PathLike[str] | None = None) -> Settings
         raise ConfigurationError("hybrid_summarize_min_chars must be between 256 and 1000000")
     raw_identifiers = merged["ast_anonymize_identifiers"]
     if not isinstance(raw_identifiers, dict) or len(raw_identifiers) > 512:
-        raise ConfigurationError("ast_anonymize_identifiers must be a mapping of at most 512 entries")
+        raise ConfigurationError(
+            "ast_anonymize_identifiers must be a mapping of at most 512 entries"
+        )
     identifiers: list[tuple[str, str]] = []
     for identifier_key, replacement in raw_identifiers.items():
         if (
