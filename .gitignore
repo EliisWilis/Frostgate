@@ -17,7 +17,7 @@ cli-node/dist/
 .env
 .env.*
 !.env.example
-.aegis/
+.frostgate/
 config.local.yaml
 *.pem
 *.key

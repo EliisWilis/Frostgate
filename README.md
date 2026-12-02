@@ -1,6 +1,6 @@
 <div align="center">
-  <img src="assets/blue-ice-logo.png" alt="Blue Ice Project logo" width="176" />
-  <h1>Blue Ice Project</h1>
+  <img src="assets/frostgate-logo.png" alt="Frostgate logo" width="176" />
+  <h1>Frostgate</h1>
   <p>A local OpenAI-compatible privacy gateway for coding agents</p>
   <p>
     <img src="https://img.shields.io/badge/Python-3.12%2B-3776AB?logo=python&logoColor=white" alt="Python 3.12 or newer" />
@@ -12,11 +12,11 @@
     <a href="https://github.com/EliisWilis/blu-ice-project/stargazers"><img src="https://img.shields.io/github/stars/EliisWilis/blu-ice-project?style=flat&amp;cacheSeconds=300" alt="GitHub stars" /></a>
   </p>
   <p>
-    <a href="https://m8ven.ai/mcp/eliiswilis-blue-ice-project-mgg3ka?s=readme"><img src="https://m8ven.ai/badge/mcp/eliiswilis-blue-ice-project-mgg3ka?v=dc2b4bceaed7038aa3650b36f05f168c" alt="M8ven Score" /></a>
+    <a href="https://m8ven.ai/mcp/eliiswilis-frostgate-mgg3ka?s=readme"><img src="https://m8ven.ai/badge/mcp/eliiswilis-frostgate-mgg3ka?v=dc2b4bceaed7038aa3650b36f05f168c" alt="M8ven Score" /></a>
   </p>
 </div>
 
-Blue Ice Project is an early-stage local proxy that sits between a coding client and one explicitly selected AI provider. It offers bounded, configurable checks for requests and responses. It is defense in depth, not a complete security boundary, sandbox, certified gateway, or guarantee of confidentiality or zero data retention.
+Frostgate is an early-stage local proxy that sits between a coding client and one explicitly selected AI provider. It offers bounded, configurable checks for requests and responses. It is defense in depth, not a complete security boundary, sandbox, certified gateway, or guarantee of confidentiality or zero data retention.
 
 ## Highlights
 
@@ -25,7 +25,7 @@ Blue Ice Project is an early-stage local proxy that sits between a coding client
 - Discover model IDs through authenticated `/v1/models` when the selected upstream supports a compatible catalog.
 - Apply configurable, bounded request/response checks and metadata-only local audit events; these controls are heuristics, not a sandbox.
 - Optionally enable Anthropic Messages and Gemini GenerateContent adapters; both are disabled by default and cover only a mapped subset.
-- Use the optional plain-text TypeScript/Node terminal client to inspect models and delegate supported commands.
+- Use the optional interactive, plain-text TypeScript/Node terminal client for chat, read-only agent calls, model discovery, and delegating supported Python commands.
 
 The repository includes a real offline demonstration rather than a hosted AI playground: it uses synthetic provider responses to exercise authentication, model listing, and chat completion without a real key or external network call.
 
@@ -34,8 +34,10 @@ The repository includes a real offline demonstration rather than a hosted AI pla
 - [What it does](#what-it-does)
 - [Tech stack](#tech-stack)
 - [Supported APIs and providers](#supported-apis-and-providers)
+- [Opt-in read-only agent mode](#opt-in-read-only-agent-mode)
 - [Offline demo](#offline-demo)
 - [Quick start](#quick-start)
+- [Protecting your data](#protecting-your-data)
 - [Install on Linux, macOS, and Windows](#install-on-linux-macos-and-windows)
 - [Configure providers and credentials](#configure-providers-and-credentials)
 - [Model discovery for agents](#model-discovery-for-agents)
@@ -58,7 +60,7 @@ For requests that pass policy, the main path can:
 
 - Check recognizable file-path references against the configured project root and `.privacyignore` patterns. This is a text-reference filter, not filesystem confinement.
 - Replace recognized secrets with request-scoped placeholders before forwarding, then restore only exact placeholders after response checks. Detection is heuristic and does not guarantee secure erasure.
-- Run the optional LLM Guard adapter when explicitly enabled. It is disabled by default; scanner initialization or runtime failure blocks the request when enabled. The upstream LLM Guard repository is archived.
+- Run the optional local scanner when explicitly enabled. It is disabled by default and is a dependency-free, in-process scanner; when enabled, any scan failure blocks the request.
 - Inspect buffered model output for a limited set of risky shell-command patterns and unapproved Markdown links. This is a heuristic content check, not command-execution control.
 - Optionally query public PyPI/npm registries about package names suggested in response text. This is not an install interceptor and discloses queried package names to those registries.
 - Write bounded, owner-only, metadata-only audit events. Prompts, provider responses, API keys, and reversible secret mappings are not intended to be logged. If an audit write fails, the response is withheld and the API returns an audit error rather than silently treating the event as recorded.
@@ -72,10 +74,10 @@ Both Chat Completions and Responses payloads are buffered for inspection before 
 |---|---|---|
 | Proxy service | Python 3.12+, FastAPI, Uvicorn/ASGI, asyncio | Local HTTP API and asynchronous request handling |
 | Provider transport | HTTPX | Bounded upstream HTTP requests; redirects are disabled |
-| Configuration and CLI | PyYAML, Typer | Local YAML policy and the `blue-ice` control command |
+| Configuration and CLI | PyYAML, Typer | Local YAML policy and the `frostgate` control command |
 | Credential storage | Environment variables, Python `keyring` | Provider credentials are kept out of YAML and command-line arguments |
-| Optional scanning | LLM Guard 0.3.16 extra | Opt-in scanning adapter; archived upstream, disabled by default |
-| TypeScript terminal client | TypeScript 5.6+, Node.js 20+ | Plain-text front end; Node built-ins at runtime, no extra runtime package dependencies |
+| Optional scanning | Local scanner | Opt-in in-process scanner, disabled by default |
+| TypeScript terminal client | TypeScript 5.6+, Node.js 20+ | Interactive plain-text front end; Node built-ins at runtime, no extra runtime package dependencies |
 | Build and test tools | setuptools, wheel, pytest, pytest-asyncio, Ruff, mypy | Packaging, tests, lint/format, and optional development checks |
 
 The project is in **Alpha**. Versions and optional dependencies are declared in [`pyproject.toml`](pyproject.toml) and [`cli-node/package.json`](cli-node/package.json).
@@ -85,19 +87,41 @@ The project is in **Alpha**. Versions and optional dependencies are declared in 
 | API | Availability | Notes |
 |---|---|---|
 | `GET /healthz` | Local service | Health endpoint; it is unauthenticated and does not disclose a provider key. |
-| `GET /v1/blue-ice/capabilities` | Authenticated local service | Non-secret discovery document for agent API paths, buffered streaming, tool-call pass-through, and enabled guard controls. |
+| `GET /v1/frostgate/capabilities` | Authenticated local service | Non-secret discovery document for agent API paths, buffered streaming, tool-call pass-through, and enabled guard controls. |
+| `POST /v1/frostgate/agent` | Opt-in local service | Bounded read-only agent loop. Disabled by default; enable with `agentic_enabled: true`. No shell, file write, or network tools. |
 | `POST /mcp` | Authenticated local service | Read-only MCP JSON-RPC tools over Streamable HTTP; supports capability, model, audit, skill, and project-policy inspection. |
-| `GET /v1/models` | Configured local service | Requires the local bearer token by default; fetches the selected provider's OpenAI-compatible model catalog. If the provider returns `404`, `405`, or `501`, Blue Ice returns the configured model only and marks the response with `X-Blue-Ice-Models-Source: configured-fallback`. |
+| `GET /v1/models` | Configured local service | Requires the local bearer token by default; fetches the selected provider's OpenAI-compatible model catalog. If the provider returns `404`, `405`, or `501`, Frostgate returns the configured model only and marks the response with `X-Frostgate-Models-Source: configured-fallback`. |
 | `POST /v1/chat/completions` | Supported provider routes | OpenAI Chat Completions-compatible requests; provider and model must be configured. |
 | `POST /v1/responses` | Native Responses only | Available for built-in `openai` or a custom provider with an explicitly registered native `responses_url`. Other providers return `501`; no lossy Chat Completions-to-Responses translation is attempted. |
-| `POST /v1/messages` | Opt-in native-agent adapter | Enable with `native_anthropic_enabled: true`. Applies ingress path checks, secret redaction, optional LLM Guard scanning and egress checks; buffered JSON/SSE is replayed after inspection. |
+| `POST /v1/messages` | Opt-in native-agent adapter | Enable with `native_anthropic_enabled: true`. Applies ingress path checks, secret redaction, optional local scanner and egress checks; buffered JSON/SSE is replayed after inspection. |
 | `POST /v1beta/models/{model}:generateContent` and `:streamGenerateContent` | Opt-in native-agent adapter | Enable with `native_gemini_enabled: true`. Translates the supported text/function-call subset through Chat Completions and returns Gemini-shaped JSON or buffered SSE; unsupported part types are rejected. |
 
-Built-in Chat Completions destinations are **OpenAI, OpenRouter, Groq, Google, Cerebras, and loopback-only Ollama**. Blue Ice is not limited to that list: add any trusted provider or gateway that implements OpenAI Chat Completions with Bearer authentication. Custom providers may supply an explicit `models_url`; otherwise Blue Ice derives `/models` from the configured `/chat/completions` endpoint. Ollama model names are discovered from its local tags API. A custom Responses URL is optional and must be explicitly supplied for an upstream that implements the native Responses API.
+Built-in Chat Completions destinations are **OpenAI, OpenRouter, Groq, Google, Cerebras, and loopback-only Ollama**. Frostgate is not limited to that list: add any trusted provider or gateway that implements OpenAI Chat Completions with Bearer authentication. Custom providers may supply an explicit `models_url`; otherwise Frostgate derives `/models` from the configured `/chat/completions` endpoint. Ollama model names are discovered from its local tags API. A custom Responses URL is optional and must be explicitly supplied for an upstream that implements the native Responses API.
 
 This is a broad compatibility path, not support for every proprietary protocol. The opt-in Anthropic Messages and Gemini GenerateContent adapters cover only the mapped text/tool subset; Gemini multimodal parts are not translated. They must still be verified with each installed client version. Other provider-specific APIs still need dedicated adapters. See the [agent compatibility guide](docs/agent-integrations.md) for client-specific limits.
 
 Having an OpenAI-compatible base URL does not prove that a client uses a supported route, authentication header, streaming format, tool-call format, or model feature. Client examples are not certification or end-to-end test results. See [agent integration status](docs/agent-integrations.md).
+
+## Opt-in read-only agent mode
+
+Frostgate can run a small agent loop with exactly three read-only tools:
+`read_file`, `list_dir`, and `search_text`. It is disabled by default and adds no
+shell, file-write, delete, network, or package-install tool. Paths are confined
+to `project_root`, sensitive globs and `.git` are refused, and file reads are
+bounded.
+
+```yaml
+agentic_enabled: false
+agentic_max_steps: 6
+agentic_max_file_bytes: 200000
+```
+
+When enabled, `POST /v1/frostgate/agent` accepts `{"input": "..."}` and uses the
+same local bearer token as the rest of the gateway. This is a narrow capability
+boundary, not an OS sandbox: file contents are untrusted and may contain prompt
+injection, and readable file text can still reach the configured provider after
+normal redaction. See [the agentic mode guide](docs/agentic-mode.md) for limits,
+API details, and the enabling checklist.
 
 ## Offline demo
 
@@ -112,7 +136,7 @@ python examples/offline_demo.py
 
 The demo verifies that unauthenticated model-list requests are rejected, an authenticated `GET /v1/models` returns two synthetic IDs, and an authenticated `POST /v1/chat/completions` returns a synthetic completion. It removes its temporary token and audit files when it finishes. This is a runnable local demo, not a live model response or hosted notebook.
 
-[Watch the 5-second Blue Ice Project demo video](docs/assets/blue-ice-launch-demo.mp4) (MP4, 16:9). The moving background is AI-generated; the terminal panel shows output from the actual offline demo run. Provider responses are synthetic, and the video is not a live-provider or security guarantee demonstration.
+[Watch the 5-second Frostgate demo video](docs/assets/frostgate-launch-demo.mp4) (MP4, 16:9). The moving background is AI-generated; the terminal panel shows output from the actual offline demo run. Provider responses are synthetic, and the video is not a live-provider or security guarantee demonstration.
 
 ## Quick start
 
@@ -125,27 +149,42 @@ python -m venv .venv
 . .venv/bin/activate
 python -m pip install --upgrade pip
 python -m pip install .
-blue-ice init --project-root /absolute/path/to/your/project --provider openrouter
+frostgate init --project-root /absolute/path/to/your/project --provider openrouter
 ```
 
-`--project-root` must be an existing directory. `init` creates local policy and a local bearer-token file under `~/.aegis/`, plus a `.privacyignore` in the selected project unless one already exists. The `.aegis` directory is a legacy storage namespace retained for compatibility. Review the generated policy and ignore rules before connecting an agent. Do not commit local config, token, or audit files.
+`--project-root` must be an existing directory. `init` creates local policy and a local bearer-token file under `~/.frostgate/`, plus a `.privacyignore` in the selected project unless one already exists. The `.frostgate` directory is a legacy storage namespace retained for compatibility. Review the generated policy and ignore rules before connecting an agent. Do not commit local config, token, or audit files.
 
 In the same shell, set the upstream provider key without placing it in command history, then start the proxy:
 
 ```sh
-read -r -s -p "OpenRouter API key: " AEGIS_OPENROUTER_API_KEY
+read -r -s -p "OpenRouter API key: " FROSTGATE_OPENROUTER_API_KEY
 printf '\n'
-export AEGIS_OPENROUTER_API_KEY
-blue-ice start
+export FROSTGATE_OPENROUTER_API_KEY
+frostgate start
 ```
 
-Keep this process running. The service listens at `http://127.0.0.1:8080` by default. In a separate terminal, configure your client to use `http://127.0.0.1:8080/v1` and the local token in `~/.aegis/local-token`. The local token authenticates to Blue Ice Project; it is not the provider's API key.
+Keep this process running. The service listens at `http://127.0.0.1:8080` by default. In a separate terminal, configure your client to use `http://127.0.0.1:8080/v1` and the local token in `~/.frostgate/local-token`. The local token authenticates to Frostgate; it is not the provider's API key.
 
-The `init` command can offer to store a provider key in an available OS keyring. Use that option only if the selected system keyring has a secure, working backend. The Python CLI also supports `blue-ice start --port 8081` and `blue-ice start --config /path/to/private-config.yaml`. It refuses non-loopback bind addresses.
+The `init` command can offer to store a provider key in an available OS keyring. Use that option only if the selected system keyring has a secure, working backend. The Python CLI also supports `frostgate start --port 8081` and `frostgate start --config /path/to/private-config.yaml`. It refuses non-loopback bind addresses.
+
+Inspect the effective policy without printing provider credentials with `frostgate config list`. Read or change one setting with `frostgate config get KEY` and `frostgate config set KEY VALUE`; `frostgate config unset KEY` restores the default. Values are parsed as YAML and validated before the private config file is replaced.
+
+## Protecting your data
+
+Frostgate reduces accidental disclosure; it does not make provider-bound prompts confidential. Use it as one layer alongside least-privilege agent permissions, a private workspace, and an OS sandbox.
+
+- **Keep the two credentials separate.** The upstream provider key stays in the Frostgate service environment or OS keyring. Agents receive only the local Frostgate bearer token from `~/.frostgate/local-token`, which is created as an owner-only file.
+- **Filter before forwarding.** Recognized file-path references are checked against the configured project root and `.privacyignore`. Recognized secrets are replaced with request-scoped placeholders before the request leaves the machine, then exact placeholders are restored only after response checks.
+- **Bound the request and response.** Request and response byte limits, buffered inspection, optional local scanning, and heuristic egress checks are applied before delivery. The local scanner is disabled by default; when enabled, a scan failure blocks the request.
+- **Keep local state local.** Audit records are bounded, owner-only, and metadata-only by design: prompts, provider responses, API keys, and reversible secret mappings are not intended to be logged. A failed audit write withholds the response instead of silently dropping the event.
+- **Know what still leaves.** Redaction is heuristic and incomplete. Remaining prompt and response content is sent to the selected provider and is subject to that provider's retention policy. Local metadata-only audit does not mean zero upstream retention. Loopback HTTP is not a boundary against a same-user process that can read the local token.
+- **Do not commit private files.** Keep the generated policy, local token, audit log, and `.privacyignore` decisions out of version control. If the local token is exposed, stop the service and generate a new one.
+
+See [Security, privacy, and operational limits](#security-privacy-and-operational-limits) for the full list of residual risks.
 
 ## Install on Linux, macOS, and Windows
 
-Blue Ice is a local Python application. The gateway itself works on Linux, macOS, Windows, and Windows Subsystem for Linux (WSL) as long as Python 3.12 or newer is available. Use a virtual environment so the gateway and its dependencies remain isolated from the operating system.
+Frostgate is a local Python application. The gateway itself works on Linux, macOS, Windows, and Windows Subsystem for Linux (WSL) as long as Python 3.12 or newer is available. Use a virtual environment so the gateway and its dependencies remain isolated from the operating system.
 
 ### Linux
 
@@ -155,8 +194,8 @@ Install Python and the repository with your distribution's package manager, then
 # Debian/Ubuntu example; use the equivalent packages for your distribution.
 sudo apt update
 sudo apt install -y python3.12 python3.12-venv python3-pip git
-git clone https://github.com/EliisWilis/blue-ice-project.git
-cd blue-ice-project
+git clone https://github.com/EliisWilis/frostgate.git
+cd frostgate
 python3.12 -m venv .venv
 . .venv/bin/activate
 python -m pip install --upgrade pip
@@ -169,8 +208,8 @@ Install Python with [Homebrew](https://brew.sh/) or use the official Python inst
 
 ```sh
 brew install python@3.12 git
-git clone https://github.com/EliisWilis/blue-ice-project.git
-cd blue-ice-project
+git clone https://github.com/EliisWilis/frostgate.git
+cd frostgate
 python3.12 -m venv .venv
 source .venv/bin/activate
 python -m pip install --upgrade pip
@@ -182,8 +221,8 @@ python -m pip install .
 Install Python 3.12+ from [python.org](https://www.python.org/downloads/windows/) or the Microsoft Store, and install Git from [git-scm.com](https://git-scm.com/download/win). In PowerShell:
 
 ```powershell
-git clone https://github.com/EliisWilis/blue-ice-project.git
-Set-Location blue-ice-project
+git clone https://github.com/EliisWilis/frostgate.git
+Set-Location frostgate
 py -3.12 -m venv .venv
 Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
 .\.venv\Scripts\Activate.ps1
@@ -194,30 +233,30 @@ python -m pip install .
 If PowerShell activation is restricted by local policy, invoke the environment directly instead of changing a permanent policy:
 
 ```powershell
-.\.venv\Scripts\blue-ice.exe --help
+.\.venv\Scripts\frostgate.exe --help
 ```
 
 Windows stores the local token and policy under the current user's home directory. Keep the default loopback binding; do not use `--host 0.0.0.0` or expose the service through a public firewall rule. WSL users should follow the Linux commands inside WSL and run the coding agent in the same WSL/network namespace when using `127.0.0.1`.
 
 ### Initialize and start on any OS
 
-After installation, use an absolute project path. The project directory is the policy boundary used by path checks; it does not grant Blue Ice filesystem sandboxing:
+After installation, use an absolute project path. The project directory is the policy boundary used by path checks; it does not grant Frostgate filesystem sandboxing:
 
 ```sh
-blue-ice init --project-root /absolute/path/to/your/project --provider openrouter
-blue-ice provider use openrouter --model openrouter/auto
-blue-ice start
+frostgate init --project-root /absolute/path/to/your/project --provider openrouter
+frostgate provider use openrouter --model openrouter/auto
+frostgate start
 ```
 
 On Windows PowerShell, use a Windows path:
 
 ```powershell
-blue-ice init --project-root 'C:\Users\you\src\my-project' --provider openrouter
-blue-ice provider use openrouter --model openrouter/auto
-blue-ice start
+frostgate init --project-root 'C:\Users\you\src\my-project' --provider openrouter
+frostgate provider use openrouter --model openrouter/auto
+frostgate start
 ```
 
-Keep the terminal running. The local service is available at `http://127.0.0.1:8080`; health can be checked at `http://127.0.0.1:8080/healthz`. The default local token is at `~/.aegis/local-token` on Unix-like systems and under the equivalent user home directory on Windows. Do not commit that token, generated policy, or audit files.
+Keep the terminal running. The local service is available at `http://127.0.0.1:8080`; health can be checked at `http://127.0.0.1:8080/healthz`. The default local token is at `~/.frostgate/local-token` on Unix-like systems and under the equivalent user home directory on Windows. Do not commit that token, generated policy, or audit files.
 
 ### Upgrade or uninstall
 
@@ -228,10 +267,10 @@ git pull --ff-only
 python -m pip install --upgrade .
 ```
 
-To remove the application, delete the checkout and `.venv`. Remove `~/.aegis/` only after backing up or intentionally deleting its local token, policy, and audit files. Python package uninstall is optional because the virtual environment can be deleted as a unit:
+To remove the application, delete the checkout and `.venv`. Remove `~/.frostgate/` only after backing up or intentionally deleting its local token, policy, and audit files. Python package uninstall is optional because the virtual environment can be deleted as a unit:
 
 ```sh
-python -m pip uninstall blue-ice-project
+python -m pip uninstall frostgate
 ```
 
 ## Configure providers and credentials
@@ -240,28 +279,28 @@ Provider keys are loaded from provider-specific environment variables or the OS 
 
 | Provider | Environment variable |
 |---|---|
-| OpenAI | `AEGIS_OPENAI_API_KEY` |
-| OpenRouter | `AEGIS_OPENROUTER_API_KEY` |
-| Groq | `AEGIS_GROQ_API_KEY` |
-| Google | `AEGIS_GOOGLE_API_KEY` |
-| Cerebras | `AEGIS_CEREBRAS_API_KEY` |
-| Custom provider named `vendorx` | `AEGIS_CUSTOM_VENDORX_API_KEY` |
+| OpenAI | `FROSTGATE_OPENAI_API_KEY` |
+| OpenRouter | `FROSTGATE_OPENROUTER_API_KEY` |
+| Groq | `FROSTGATE_GROQ_API_KEY` |
+| Google | `FROSTGATE_GOOGLE_API_KEY` |
+| Cerebras | `FROSTGATE_CEREBRAS_API_KEY` |
+| Custom provider named `vendorx` | `FROSTGATE_CUSTOM_VENDORX_API_KEY` |
 | Ollama | No cloud API key; loopback endpoint only |
 
 For a different built-in provider, initialize or select it and set its corresponding key variable in the service shell. For example:
 
 ```sh
-blue-ice provider use openai --model '<model-id-supported-by-your-account>'
-read -r -s -p "OpenAI API key: " AEGIS_OPENAI_API_KEY
+frostgate provider use openai --model '<model-id-supported-by-your-account>'
+read -r -s -p "OpenAI API key: " FROSTGATE_OPENAI_API_KEY
 printf '\n'
-export AEGIS_OPENAI_API_KEY
-blue-ice start
+export FROSTGATE_OPENAI_API_KEY
+frostgate start
 ```
 
 Register a custom endpoint only if you control or trust it:
 
 ```sh
-blue-ice provider add vendorx \
+frostgate provider add vendorx \
   --url https://api.vendor.example/v1/chat/completions \
   --models-url https://api.vendor.example/v1/models \
   --model vendor-model
@@ -270,61 +309,61 @@ blue-ice provider add vendorx \
 If, and only if, the upstream implements the native Responses API, register its separate native endpoint:
 
 ```sh
-blue-ice provider add vendorx \
+frostgate provider add vendorx \
   --url https://api.vendor.example/v1/chat/completions \
   --responses-url https://api.vendor.example/v1/responses \
   --model vendor-model
 ```
 
-`--models-url` is optional when the provider uses the matching OpenAI-compatible `/models` route. `provider add` selects the new provider in local policy. Its HTTPS endpoint URLs are stored in the private policy file; the API key remains in the environment or keyring and is never accepted as a command-line argument. Blue Ice sends that upstream key to both configured provider endpoints, so an explicit `--models-url` must be operated by the same provider you trust. Custom hosts are checked for public DNS answers, but the address is not pinned to the HTTP connection, so DNS rebinding/TOCTOU remains a residual risk. Use only trusted endpoints.
+`--models-url` is optional when the provider uses the matching OpenAI-compatible `/models` route. `provider add` selects the new provider in local policy. Its HTTPS endpoint URLs are stored in the private policy file; the API key remains in the environment or keyring and is never accepted as a command-line argument. Frostgate sends that upstream key to both configured provider endpoints, so an explicit `--models-url` must be operated by the same provider you trust. Custom hosts are checked for public DNS answers, but the address is not pinned to the HTTP connection, so DNS rebinding/TOCTOU remains a residual risk. Use only trusted endpoints.
 
 ### How the gateway router selects a provider
 
-Select the active upstream on the Blue Ice service, not separately in each agent. For example, `blue-ice provider use openrouter --model openrouter/auto` routes requests from every local agent through that configured OpenRouter destination. The agent's model ID must be accepted by the active provider. The current router uses one selected upstream at a time; it does not provide per-agent upstream routing, key rotation, cross-provider fallback, or automatic failover. After changing providers, set that provider's key in the service environment or keyring and restart `blue-ice start`.
+Select the active upstream on the Frostgate service, not separately in each agent. For example, `frostgate provider use openrouter --model openrouter/auto` routes requests from every local agent through that configured OpenRouter destination. The agent's model ID must be accepted by the active provider. The current router uses one selected upstream at a time; it does not provide per-agent upstream routing, key rotation, cross-provider fallback, or automatic failover. After changing providers, set that provider's key in the service environment or keyring and restart `frostgate start`.
 
-The example policy [`config.example.yaml`](config.example.yaml) contains no API keys. Defaults include a 2,000,000-byte request limit, an 8,000,000-byte response limit, local auth enabled, registry checks disabled, and LLM Guard disabled. Optional fields include `allowed_domains`, custom providers, audit/token paths, and the project root. Use a private config file; never add credentials to YAML.
+The example policy [`config.example.yaml`](config.example.yaml) contains no API keys. Defaults include a 2,000,000-byte request limit, an 8,000,000-byte response limit, local auth enabled, registry checks disabled, and the local scanner disabled. Optional fields include `allowed_domains`, custom providers, audit/token paths, and the project root. Use a private config file; never add credentials to YAML.
 
 ### Model discovery for agents
 
-`GET http://127.0.0.1:8080/v1/models` asks the selected upstream for its model catalog using the provider credential held by the Blue Ice service. The local agent only needs the separate Blue Ice token. The `blue-ice-node models` command displays the same result. The list contains model IDs, not capability guarantees; a provider can expose models that do not support every tool, streaming mode, or API route.
+`GET http://127.0.0.1:8080/v1/models` asks the selected upstream for its model catalog using the provider credential held by the Frostgate service. The local agent only needs the separate Frostgate token. The `frostgate-node models` command displays the same result. The list contains model IDs, not capability guarantees; a provider can expose models that do not support every tool, streaming mode, or API route.
 
-An agent that queries the OpenAI-compatible `/v1/models` route may display the upstream model IDs. Some clients—including configurations that require an explicit model list—do not automatically query that route; add the returned model ID in the agent's own provider settings when needed. When an upstream does not implement model listing (`404`, `405`, or `501`), Blue Ice returns only the configured model so existing client setup can still proceed. This does not make every agent's native protocol compatible.
+An agent that queries the OpenAI-compatible `/v1/models` route may display the upstream model IDs. Some clients—including configurations that require an explicit model list—do not automatically query that route; add the returned model ID in the agent's own provider settings when needed. When an upstream does not implement model listing (`404`, `405`, or `501`), Frostgate returns only the configured model so existing client setup can still proceed. This does not make every agent's native protocol compatible.
 
-Agents that need to discover the gateway contract can call the authenticated `/v1/blue-ice/capabilities` endpoint. It reports the selected provider and model, API paths, native Responses availability, buffered streaming behavior, tool-call pass-through, and enabled guard controls. It never returns provider credentials, prompts, responses, audit records, or filesystem paths.
+Agents that need to discover the gateway contract can call the authenticated `/v1/frostgate/capabilities` endpoint. It reports the selected provider and model, API paths, native Responses availability, buffered streaming behavior, tool-call pass-through, and enabled guard controls. It never returns provider credentials, prompts, responses, audit records, or filesystem paths.
 
 ### Codex MCP tools
 
-Blue Ice also exposes a read-only MCP server for Codex. MCP is an additional tools channel; it does not replace the model gateway. Codex model traffic still uses the native Responses API at `/v1/responses` when the selected provider supports it.
+Frostgate also exposes a read-only MCP server for Codex. MCP is an additional tools channel; it does not replace the model gateway. Codex model traffic still uses the native Responses API at `/v1/responses` when the selected provider supports it.
 
 For a local Codex process, use the STDIO transport:
 
 ```toml
-[mcp_servers.blue_ice]
-command = "blue-ice"
+[mcp_servers.frostgate]
+command = "frostgate"
 args = ["mcp"]
 enabled = true
 ```
 
-When Blue Ice is already running, the authenticated Streamable HTTP transport is available at `http://127.0.0.1:8080/mcp`:
+When Frostgate is already running, the authenticated Streamable HTTP transport is available at `http://127.0.0.1:8080/mcp`:
 
 ```toml
-[mcp_servers.blue_ice]
+[mcp_servers.frostgate]
 url = "http://127.0.0.1:8080/mcp"
-bearer_token_env_var = "BLUE_ICE_TOKEN"
+bearer_token_env_var = "FROSTGATE_TOKEN"
 enabled = true
 ```
 
 Set the local token in the environment without placing it in `config.toml`:
 
 ```sh
-export BLUE_ICE_TOKEN="$(cat "$HOME/.aegis/local-token")"
+export FROSTGATE_TOKEN="$(cat "$HOME/.frostgate/local-token")"
 ```
 
 The initial MCP tools are read-only: capability discovery, model listing, metadata-only audit reading, installed-skill listing/reading, project-path policy checks, and deterministic security checks. MCP does not expose arbitrary shell execution, provider credentials, prompts, responses, or secret mappings. The MCP contract is tested locally; no Codex binary version is claimed as end-to-end verified yet.
 
 ## Use the TypeScript/Node terminal client
 
-The Node client is an optional plain-text TypeScript front end. It uses ordinary text labels, with no decorative terminal symbols or ANSI styling. It does not read or handle provider API keys. Its `models` command reads the private local token file and calls only `127.0.0.1`; other commands delegate to the Python CLI. Token ownership/permission validation in `models` is currently Unix-oriented; on Windows, use the Python `blue-ice` CLI until equivalent secure ACL validation is implemented and tested.
+The Node client is an optional interactive, plain-text TypeScript front end. It uses ordinary text labels, with no decorative terminal symbols or ANSI styling. Direct `models`, `capabilities`, `chat`, and `agent` calls read the private local token file and call only `127.0.0.1`; other commands delegate to the Python CLI. It does not read or handle provider API keys. Token ownership/permission validation for direct calls is currently Unix-oriented; on Windows, use the Python `frostgate` CLI until equivalent secure ACL validation is implemented and tested.
 
 From the repository root, after installing the Python package:
 
@@ -333,36 +372,61 @@ cd cli-node
 npm ci
 npm run build
 npm link
-blue-ice-node help
-blue-ice-node models
+frostgate-node help
+frostgate-node
 ```
 
-The installed command is `blue-ice-node` so it does not collide with the Python `blue-ice` executable that the Node front end uses for delegated commands. `models` accepts `--port N` if the local proxy uses a non-default port. The Python service must be initialized and running first.
+The installed command is `frostgate-node` so it does not collide with the Python `frostgate` executable that the Node front end uses for delegated commands. The Python service must be initialized and running first for direct chat, agent, model, and capability calls; delegated commands use the Python CLI.
+
+Start the interactive client with no arguments. It supports these commands:
+
+```text
+/help                 Show the command list
+/models               List configured models
+/capabilities         Show provider, model, and agentic state
+/agent TEXT           Run the read-only agent endpoint
+/model NAME           Change the chat model for this session
+/clear                Clear conversation history
+/exit                 Exit
+```
+
+Non-interactive examples:
+
+```sh
+frostgate-node chat "Summarize this repository"
+frostgate-node chat --model openrouter/auto --system "Be concise" "Explain the policy"
+frostgate-node agent "List the top-level files"
+frostgate-node models --port 8080
+frostgate-node capabilities
+frostgate-node config list
+```
+
+`chat` and `agent` accept `--port N`, `--model NAME`, `--system TEXT`, and `--json`. In interactive mode, `--agent` routes plain input to the read-only agent endpoint instead of chat. `models` and `capabilities` accept `--port N`. Run `frostgate-node help` for the full command list, including delegated `init`, `start`, `audit`, `provider`, `doctor`, `mcp`, `git`, `snapshot`, `provenance`, `honey-token`, and `config` commands.
 
 ## Connect an agent or OpenAI-compatible client
 
-Install the agent using its official instructions in the [detailed agent guide](docs/agent-integrations.md), then point it at `http://127.0.0.1:8080/v1` if it supports a local OpenAI-compatible endpoint. Give the agent the **local Blue Ice token** from `~/.aegis/local-token`; keep the upstream OpenAI/OpenRouter/Groq/Google/Cerebras/custom-provider key in the Blue Ice service environment or OS keyring. Never paste the upstream provider key into an agent configured to call Blue Ice.
+Install the agent using its official instructions in the [detailed agent guide](docs/agent-integrations.md), then point it at `http://127.0.0.1:8080/v1` if it supports a local OpenAI-compatible endpoint. Give the agent the **local Frostgate token** from `~/.frostgate/local-token`; keep the upstream OpenAI/OpenRouter/Groq/Google/Cerebras/custom-provider key in the Frostgate service environment or OS keyring. Never paste the upstream provider key into an agent configured to call Frostgate.
 
 For clients that support these environment names, a common local-token setup is:
 
 ```sh
 export OPENAI_BASE_URL='http://127.0.0.1:8080/v1'
-export OPENAI_API_KEY="$(cat "$HOME/.aegis/local-token")"
+export OPENAI_API_KEY="$(cat "$HOME/.frostgate/local-token")"
 ```
 
-Client variable names and authentication behavior differ. Use each agent's documented secret mechanism, and verify that it sends `Authorization: Bearer <local-token>` to the gateway. Run the client on the same machine/network namespace as Blue Ice; a remote agent cannot reach the host's loopback address by default.
+Client variable names and authentication behavior differ. Use each agent's documented secret mechanism, and verify that it sends `Authorization: Bearer <local-token>` to the gateway. Run the client on the same machine/network namespace as Frostgate; a remote agent cannot reach the host's loopback address by default.
 
 The current documented integration paths are:
 
 - **Chat Completions endpoint configuration documented:** Hermes Agent, OpenClaw, Cline, Continue, and Qwen Code. This describes their configuration options; tool calls, streaming, local Bearer-header behavior, or model features can still need verification for the installed version.
-- **Conditional setup:** OpenCode, Kilo Code, Roo Code, Aider, and Goose because important details such as exact route, local-token header handling, streaming, or native tool calls are not established for Blue Ice.
+- **Conditional setup:** OpenCode, Kilo Code, Roo Code, Aider, and Goose because important details such as exact route, local-token header handling, streaming, or native tool calls are not established for Frostgate.
 - **Responses-only and conditional:** Codex CLI and Codex desktop require a native Responses endpoint and compatible streaming, continuation, and tool behavior. Codex Security CLI has separate authentication and configuration and is not verified.
 - **Conditional native adapters:** Claude Code can use the opt-in Anthropic `/v1/messages` adapter, and Gemini CLI can use the opt-in Gemini GenerateContent adapter. Both remain unverified with specific client releases and cover only the mapped subset.
 - **Unclear:** Cursor's custom-base-URL path does not establish reliable loopback access or safe local-token forwarding, and its request protocol can vary by model.
 
 ### Agent connection matrix
 
-Use the official installation method for the agent, then apply the connection pattern below. The gateway URL is the same on Linux, macOS, Windows, and WSL; only the shell syntax for setting environment variables changes. The token in every row is the **local Blue Ice token**, never an upstream provider key.
+Use the official installation method for the agent, then apply the connection pattern below. The gateway URL is the same on Linux, macOS, Windows, and WSL; only the shell syntax for setting environment variables changes. The token in every row is the **local Frostgate token**, never an upstream provider key.
 
 | Agent | Connection pattern | Current status | Notes |
 |---|---|---|---|
@@ -382,27 +446,27 @@ Use the official installation method for the agent, then apply the connection pa
 | Qwen Code | OpenAI provider at `/v1` | Documented, untested | Keep the local token in its user-level environment configuration. |
 | Codex Security CLI | Separate security application | Not verified | It has separate scanner authentication and configuration; ordinary Codex setup is not proof of support. |
 
-For exact install links, config files, credential locations, protocol details, and per-client caveats, use the [agent installation and compatibility guide](docs/agent-integrations.md). A client can be installed successfully and still fail against Blue Ice because of a route, protocol, model, streaming, or authentication mismatch.
+For exact install links, config files, credential locations, protocol details, and per-client caveats, use the [agent installation and compatibility guide](docs/agent-integrations.md). A client can be installed successfully and still fail against Frostgate because of a route, protocol, model, streaming, or authentication mismatch.
 
-**No end-to-end integration test was completed for any agent in this list.** “Documented” means the client documentation describes a relevant configuration path, not that Blue Ice is certified or tested with that client. Automated tests cover gateway adapter/security contracts, not compatibility with a particular agent release. The [agent installation and compatibility guide](docs/agent-integrations.md) includes official install links, exact provider/key separation, configuration examples, protocol notes, and verification caveats for 15 clients.
+**No end-to-end integration test was completed for any agent in this list.** “Documented” means the client documentation describes a relevant configuration path, not that Frostgate is certified or tested with that client. Automated tests cover gateway adapter/security contracts, not compatibility with a particular agent release. The [agent installation and compatibility guide](docs/agent-integrations.md) includes official install links, exact provider/key separation, configuration examples, protocol notes, and verification caveats for 15 clients.
 
 ## Troubleshooting
 
 ### `401 unauthorized` or the agent cannot connect
 
-Confirm that Blue Ice is running, the client uses `http://127.0.0.1:8080/v1`, and the client sends `Authorization: Bearer <local-token>`. Read the token from `~/.aegis/local-token` (or the equivalent Windows user-home path) and do not substitute the upstream provider key. For MCP HTTP, set `BLUE_ICE_TOKEN` and use `/mcp`, not `/v1/mcp`.
+Confirm that Frostgate is running, the client uses `http://127.0.0.1:8080/v1`, and the client sends `Authorization: Bearer <local-token>`. Read the token from `~/.frostgate/local-token` (or the equivalent Windows user-home path) and do not substitute the upstream provider key. For MCP HTTP, set `FROSTGATE_TOKEN` and use `/mcp`, not `/v1/mcp`.
 
 ### `501` from `/v1/responses`
 
-The selected provider does not have a registered native Responses endpoint. Use Chat Completions with an agent that supports it, select the built-in `openai` provider, or register a trusted custom provider with `--responses-url`. Blue Ice intentionally does not perform a lossy protocol translation.
+The selected provider does not have a registered native Responses endpoint. Use Chat Completions with an agent that supports it, select the built-in `openai` provider, or register a trusted custom provider with `--responses-url`. Frostgate intentionally does not perform a lossy protocol translation.
 
 ### The model list is empty or missing the expected model
 
-Run `blue-ice provider list`, confirm the active provider and model with `blue-ice provider use`, and call the authenticated `/v1/models` route. If the upstream does not implement `/models`, Blue Ice returns the configured model as a fallback. A listed model is not a guarantee that the model supports tools, streaming, or Responses.
+Run `frostgate provider list`, confirm the active provider and model with `frostgate provider use`, and call the authenticated `/v1/models` route. If the upstream does not implement `/models`, Frostgate returns the configured model as a fallback. A listed model is not a guarantee that the model supports tools, streaming, or Responses.
 
 ### MCP STDIO starts and immediately exits
 
-Run `blue-ice mcp --help` from the same virtual environment used by the agent, then test the command manually with a temporary configuration. For a desktop agent, use the absolute path to the executable when its environment does not inherit the activated shell. STDIO is a protocol process: do not start it as a background HTTP server and do not write diagnostic text to its standard output.
+Run `frostgate mcp --help` from the same virtual environment used by the agent, then test the command manually with a temporary configuration. For a desktop agent, use the absolute path to the executable when its environment does not inherit the activated shell. STDIO is a protocol process: do not start it as a background HTTP server and do not write diagnostic text to its standard output.
 
 ### MCP HTTP returns `404`, `413`, or `500`
 
@@ -410,25 +474,34 @@ Use `POST http://127.0.0.1:8080/mcp` with the local bearer token. `413` means th
 
 ### The provider request is blocked
 
-Review the project root, `.privacyignore`, configured allowed domains, request/response size limits, egress policy, and optional LLM Guard state. When LLM Guard is enabled, scanner initialization or runtime failure blocks requests by design. Do not disable security controls merely to make an unverified client appear compatible.
+Review the project root, `.privacyignore`, configured allowed domains, request/response size limits, egress policy, and optional local scanner state. When the scanner is enabled, any scan failure blocks requests by design. Do not disable security controls merely to make an unverified client appear compatible.
 
 ## Commands
 
-The Python CLI is `blue-ice`. The TypeScript/Node front end is `blue-ice-node` after `npm link`.
+The Python CLI is `frostgate`. The TypeScript/Node front end is `frostgate-node` after `npm link`.
 
 | Command | Purpose |
 |---|---|
-| `blue-ice --help` | Show available commands in plain text. |
-| `blue-ice init --project-root PATH --provider NAME` | Create private policy and local token files; `--force` replaces policy settings, not an existing key. |
-| `blue-ice start [--host 127.0.0.1] [--port 8080] [--config PATH]` | Start the loopback-only API service. |
-| `blue-ice mcp [--config PATH]` | Serve read-only MCP tools over STDIO for local coding agents. |
-| `blue-ice provider list [--config PATH]` | List built-in and registered provider names without credential data. |
-| `blue-ice provider use NAME [--model MODEL] [--config PATH]` | Select one built-in or registered provider explicitly. |
-| `blue-ice provider add NAME --url URL [--models-url URL] [--responses-url URL] [--model MODEL] [--keyring]` | Register a trusted HTTPS OpenAI-compatible provider and optional model-catalog URL; API keys are never command-line arguments. |
-| `blue-ice audit [--limit 1..500] [--config PATH]` | Display recent metadata-only audit records; default limit is 50. |
-| `blue-ice-node models [--port N]` | Query and print models exposed by local `/v1/models` on supported Unix-like systems; Windows token ACL validation is not yet supported by this command. |
+| `frostgate --help` | Show available commands in plain text. |
+| `frostgate init --project-root PATH --provider NAME` | Create private policy and local token files; `--force` replaces policy settings, not an existing key. |
+| `frostgate start [--host 127.0.0.1] [--port 8080] [--config PATH]` | Start the loopback-only API service. |
+| `frostgate mcp [--config PATH]` | Serve read-only MCP tools over STDIO for local coding agents. |
+| `frostgate provider list [--config PATH]` | List built-in and registered provider names without credential data. |
+| `frostgate provider use NAME [--model MODEL] [--config PATH]` | Select one built-in or registered provider explicitly. |
+| `frostgate provider add NAME --url URL [--models-url URL] [--responses-url URL] [--model MODEL] [--keyring]` | Register a trusted HTTPS OpenAI-compatible provider and optional model-catalog URL; API keys are never command-line arguments. |
+| `frostgate audit [--limit 1..500] [--config PATH]` | Display recent metadata-only audit records; default limit is 50. |
+| `frostgate config list [--config PATH]` | Print effective policy settings as YAML without provider credentials. |
+| `frostgate config get KEY [--config PATH]` | Print one effective setting. |
+| `frostgate config set KEY VALUE [--config PATH]` | Validate and persist one setting; `VALUE` is parsed as YAML. |
+| `frostgate config unset KEY [--config PATH]` | Remove one setting and restore its default. |
+| `frostgate-node` | Start the interactive plain-text client. |
+| `frostgate-node chat [--port N] [--model NAME] [--system TEXT] [--json] [TEXT]` | Send one chat message, or start interactive mode when `TEXT` is omitted. |
+| `frostgate-node agent [--port N] [--json] TEXT` | Call the opt-in read-only agent endpoint. |
+| `frostgate-node models [--port N]` | Query and print models exposed by local `/v1/models` on supported Unix-like systems; Windows token ACL validation is not yet supported by this command. |
+| `frostgate-node capabilities [--port N]` | Print the local capability document. |
+| `frostgate-node init|start|audit|provider|doctor|mcp|git|snapshot|provenance|honey-token|config ...` | Delegate to the Python CLI with the same arguments. |
 
-For help on an individual command, run `blue-ice COMMAND --help`, for example `blue-ice provider add --help`. The Python executable is required for delegated commands from the Node client.
+For help on an individual command, run `frostgate COMMAND --help`, for example `frostgate provider add --help`. The Python executable is required for delegated commands from the Node client.
 
 ## Security-module maturity
 
@@ -466,7 +539,7 @@ See the full [security module matrix](docs/security-module-matrix.md) for eviden
 - **Heuristics can miss or block content.** Path rules, secret patterns, entropy thresholds, prompt scanning, command/link inspection, and package metadata checks have false positives and false negatives. They are not substitutes for least-privilege agent permissions or an OS sandbox.
 - **Responses are buffered.** Inspection delays delivery and uses memory up to the response byte limit. SSE is replayed after inspection, not forwarded incrementally.
 - **Custom DNS is not pinned.** Public DNS is validated, but validation and connection are not atomic; DNS rebinding/TOCTOU remains a residual risk.
-- **Optional checks have costs and limits.** LLM Guard is archived upstream and disabled by default. Registry checks are disabled by default and send queried package names to public PyPI/npm endpoints. Provider privacy preferences are not guarantees.
+- **Optional checks have costs and limits.** The local scanner is disabled by default and is heuristic. Registry checks are disabled by default and send queried package names to public PyPI/npm endpoints. Provider privacy preferences are not guarantees.
 - **Auditing fails closed, but is not tamper-proof.** A failed audit write withholds the response and surfaces `503 audit_unavailable`; it cannot create a record while storage is unavailable. Metadata logs still need local protection.
 - **No dedicated secret-scanner binary or CI/pre-commit secret scan is configured.** The prior review included a manual high-confidence pattern scan of workspace text files, not Git-history scanning. Do not assume repository history has been audited.
 
@@ -488,11 +561,13 @@ npm run build
 node dist/index.js help
 ```
 
-The Node package can also be linked locally as `blue-ice-node` with `npm link`. GitHub Actions runs tests, the offline demo, Ruff, Python compilation, mypy, and the Node 20 TypeScript build on Linux. These checks are useful regression tests; passing them does not prove the software is vulnerability-free or verify Windows ACL behavior. Report reproducible security issues without including real credentials or private prompt content.
+The Node package can also be linked locally as `frostgate-node` with `npm link`. GitHub Actions runs tests, the offline demo, Ruff, Python compilation, mypy, and the Node 20 TypeScript build on Linux. These checks are useful regression tests; passing them does not prove the software is vulnerability-free or verify Windows ACL behavior. Report reproducible security issues without including real credentials or private prompt content.
 
 ## Project documentation
 
-- [LLM Guard notes](docs/llm-guard.md)
+- [Local scanner notes](docs/local-scanner.md)
+- [Opt-in read-only agent mode](docs/agentic-mode.md)
+- [Issue backlog: skills and tools](docs/issue-backlog.md)
 - [Security review](docs/security-review.md)
 - [20-module security matrix](docs/security-module-matrix.md)
 - [Agent integration guide](docs/agent-integrations.md)
@@ -508,4 +583,4 @@ The Node package can also be linked locally as `blue-ice-node` with `npm link`. 
 
 ## License
 
-Blue Ice Project code is released under the [MIT License](LICENSE). Bundled upstream skills retain their respective licenses and attribution under [`licenses/`](licenses/).
+Frostgate code is released under the [MIT License](LICENSE). The repository's own `frostgate-proxy` skill is part of this project; third-party skill collections are not vendored here.

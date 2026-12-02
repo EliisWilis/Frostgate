@@ -22,6 +22,6 @@ Add a short setup example for one provider or gateway that implements OpenAI Cha
 
 **Suggested labels:** `good first issue`, `documentation`
 
-Choose one coding agent and document how a user configures a local OpenAI-compatible base URL, supplies the Blue Ice local token through that client's documented secret mechanism, and selects a model returned by `/v1/models`. Include official documentation links and note any behavior that has not been tested with Blue Ice.
+Choose one coding agent and document how a user configures a local OpenAI-compatible base URL, supplies the Frostgate local token through that client's documented secret mechanism, and selects a model returned by `/v1/models`. Include official documentation links and note any behavior that has not been tested with Frostgate.
 
 **Done when:** the steps identify the client version or documentation date, keep the upstream provider key out of the agent configuration, and make no unsupported compatibility claim.

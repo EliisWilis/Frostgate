@@ -1,6 +1,6 @@
-# Contributing to Blue Ice Project
+# Contributing to Frostgate
 
-Thank you for considering a contribution. Blue Ice Project is alpha software, so clear scope, honest compatibility claims, and security-minded tests matter more than adding a large number of features quickly.
+Thank you for considering a contribution. Frostgate is alpha software, so clear scope, honest compatibility claims, and security-minded tests matter more than adding a large number of features quickly.
 
 ## Before you start
 

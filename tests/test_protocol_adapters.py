@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from aegis.protocol_adapters import (
+from frostgate.protocol_adapters import (
     anthropic_to_chat,
     chat_to_anthropic,
     chat_to_gemini,
