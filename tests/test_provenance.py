@@ -29,6 +29,13 @@ def test_loads_raw_key(tmp_path: Path) -> None:
     assert load_key(path) == key
 
 
+def test_loads_raw_key_with_boundary_whitespace_bytes(tmp_path: Path) -> None:
+    key = b"\t" + b"x" * 30 + b"\n"
+    path = tmp_path / "key"
+    _write_key(path, key)
+    assert load_key(path) == key
+
+
 def test_loads_hex_key(tmp_path: Path) -> None:
     key = os.urandom(32)
     path = tmp_path / "key"

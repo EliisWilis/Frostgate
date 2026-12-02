@@ -39,6 +39,12 @@ def test_unrelated_text_is_not_flagged() -> None:
     assert find_encoded_secrets("just ordinary output text", [_SECRET]) == []
 
 
+def test_plaintext_secret_is_detected_without_returning_the_value() -> None:
+    findings = find_encoded_secrets(f"echo {_SECRET}", [_SECRET])
+    assert [item["rule"] for item in findings] == ["encoded_secret_plaintext"]
+    assert _SECRET not in repr(findings)
+
+
 def test_short_secrets_are_ignored() -> None:
     assert find_encoded_secrets("abc", ["abc"]) == []
 
@@ -64,3 +70,24 @@ def test_two_distinct_base64_copies_yield_two_findings() -> None:
     # reports both; distinct spans are preserved.
     starts = {item["start"] for item in findings}
     assert len(starts) == 2
+
+
+def test_overlong_encoded_token_is_outside_the_bounded_scan() -> None:
+    # Candidate tokens longer than 8192 characters are intentionally skipped.
+    # This bounds decoding cost; it is a documented false-negative boundary.
+    embedded = "x" * 5000 + _SECRET + "y" * 5000
+    encoded = base64.b64encode(embedded.encode()).decode()
+    assert len(encoded) > 8192
+    assert find_encoded_secrets(encoded, [_SECRET]) == []
+
+
+def test_overlong_percent_run_is_outside_the_bounded_scan() -> None:
+    encoded_secret = "".join(f"%{byte:02x}" for byte in _SECRET.encode())
+    percent_run = "%41" * 2500 + encoded_secret + "%41" * 2500
+    assert percent_run.count("%") > 4096
+    assert find_encoded_secrets(percent_run, [_SECRET]) == []
+
+
+def test_secret_values_over_the_documented_byte_limit_are_ignored() -> None:
+    long_secret = "s" * 4097
+    assert find_encoded_secrets(long_secret, [long_secret]) == []

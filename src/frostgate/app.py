@@ -1644,11 +1644,17 @@ def create_app(
             )
         return scanned
 
-    def _enforce_restored_output(text: str) -> None:
-        """Re-run the egress firewall after secret placeholders are restored."""
+    def _enforce_restored_output(text: str, secrets: tuple[str, ...] = ()) -> None:
+        """Re-run the egress firewall after secret placeholders are restored.
+
+        When enabled, also block restored output that carries a redacted secret
+        in plain or encoded form.
+        """
         findings = inspect_final_output(
             text, allowed_domains=settings.allowed_domains, reconstructed=True
         )
+        if settings.encoded_secret_check_enabled and secrets:
+            findings.extend(find_encoded_secrets(text, secrets))
         if findings:
             raise PolicyBlocked(
                 sorted({str(item.get("rule", "egress_policy_block")) for item in findings}),
@@ -1737,7 +1743,9 @@ def create_app(
                         sorted({str(item.get("rule", "egress_policy_block")) for item in findings})
                     )
                 replay = reconstruct(text, vault=mapping)[0].encode("utf-8")
-                _enforce_restored_output(replay.decode("utf-8", errors="replace"))
+                _enforce_restored_output(
+                    replay.decode("utf-8", errors="replace"), vault.secret_values()
+                )
                 response = Response(
                     content=replay,
                     media_type="text/event-stream",
@@ -1754,7 +1762,9 @@ def create_app(
                 replay_body = _transform_strings(
                     result, lambda value: reconstruct(value, vault=mapping)[0]
                 )
-                _enforce_restored_output("\n".join(_all_strings(replay_body)))
+                _enforce_restored_output(
+                    "\n".join(_all_strings(replay_body)), vault.secret_values()
+                )
                 response = JSONResponse(
                     content=replay_body, headers=provenance_headers(body=replay_body)
                 )
@@ -1831,7 +1841,7 @@ def create_app(
             response: Response
             if isinstance(result, bytes):
                 text = reconstruct(result.decode("utf-8"), vault=mapping)[0]
-                _enforce_restored_output(text)
+                _enforce_restored_output(text, vault.secret_values())
                 normalized: list[str] = []
                 for line in text.splitlines():
                     if line.startswith("data: "):
@@ -1852,7 +1862,9 @@ def create_app(
                 restored = _transform_strings(
                     result, lambda value: reconstruct(value, vault=mapping)[0]
                 )
-                _enforce_restored_output("\n".join(_all_strings(restored)))
+                _enforce_restored_output(
+                    "\n".join(_all_strings(restored)), vault.secret_values()
+                )
                 response = JSONResponse(content=restored, headers=provenance_headers(body=restored))
             await _safe_audit(
                 settings,

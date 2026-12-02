@@ -60,9 +60,7 @@ def load_key(path: Path, *, purpose: str = "Provenance signing") -> bytes:
     try:
         info = os.fstat(descriptor)
         if not _is_private_regular_file(info, os.getuid()):
-            raise ProvenanceUnavailable(
-                f"{purpose} key must be a private owner-only regular file"
-            )
+            raise ProvenanceUnavailable(f"{purpose} key must be a private owner-only regular file")
         with os.fdopen(descriptor, "rb", closefd=False) as source:
             raw = source.read(4097)
     except ProvenanceUnavailable:
@@ -72,11 +70,11 @@ def load_key(path: Path, *, purpose: str = "Provenance signing") -> bytes:
     finally:
         os.close(descriptor)
 
-    text = raw.strip()
-    try:
-        decoded = bytes.fromhex(text.decode("ascii")) if len(text) == 64 else text
-    except (UnicodeError, ValueError):
-        decoded = text
+    hex_text = raw.removesuffix(b"\n").removesuffix(b"\r")
+    is_hex_key = len(hex_text) == 64 and all(
+        character in b"0123456789abcdefABCDEF" for character in hex_text
+    )
+    decoded = bytes.fromhex(hex_text.decode("ascii")) if is_hex_key else raw
     if len(decoded) < 32:
         raise ProvenanceUnavailable(f"{purpose} key must contain at least 32 bytes")
     return decoded
@@ -93,9 +91,9 @@ def sign_bytes(body: bytes, key: bytes) -> str:
 
 
 def _canonical_json(payload: object) -> bytes:
-    return json.dumps(
-        payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False
-    ).encode("utf-8")
+    return json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode(
+        "utf-8"
+    )
 
 
 def sign_json(payload: object, key: bytes) -> str:

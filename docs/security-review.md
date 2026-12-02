@@ -8,6 +8,12 @@ The service binds to loopback by default and requires a private local bearer tok
 
 Recognized secrets are replaced before forwarding, with a request-scoped in-memory vault. Provider responses are read in bounded chunks in the production HTTPX path, buffered for inspection, and released only after the checks finish. Audit records are owner-only, metadata-only, limited in file size, and expose only allowlisted fields when read. The terminal interfaces do not print provider keys or prompt bodies.
 
+### Opt-in encoded-secret output check (Module 17, partial)
+
+`encoded_secret_check_enabled` defaults to `false`. When enabled, the buffered Chat, Responses, native Anthropic, and native Gemini paths compare response text with the request-scoped secret values and supported plaintext, Base64/Base64URL, hex, and percent-encoded forms. The native Anthropic/Gemini JSON and SSE routes run a second check after placeholder reconstruction, before replay. A match withholds the response and records only rule identifiers/metadata; no provider or scanner is contacted by the matcher.
+
+The detector is deliberately bounded: at most 64 request-scoped values, 4,096 UTF-8 bytes per value, 4,096 candidate tokens per output, 8,192 characters per Base64/hex token, 4,096 percent triplets per token, and a minimum secret length of 8 characters. Values outside those bounds, transformations not listed, split/reordered fragments, and detector false negatives are not covered. An exact match is a heuristic indication that a value appeared in output, not proof of provider exfiltration; benign coincidental output can also match. The feature remains opt-in and partial, not a general secret-leak prevention guarantee.
+
 ## Residual risks and constraints
 
 ### Custom-provider DNS rebinding and SSRF
@@ -42,4 +48,4 @@ The Responses payload is forwarded with its requested fields, including `store` 
 
 ## Review checks performed
 
-The revision was checked with pytest, Ruff lint and format checks, Python bytecode compilation, a package wheel build, TypeScript compilation, CLI smoke tests, sample YAML parsing, local Markdown link checks, bundled skill validation/copy comparison, and a local high-confidence secret-pattern scan. The tests are synthetic; no provider, Codex CLI, or Codex Security CLI end-to-end run was performed. These checks can detect regressions but cannot prove safety or the absence of other defects.
+The current change is validated with local fake-provider tests and synthetic values only: `PYTHONPATH=src python3 -m pytest -q` reports **332 passed**; Ruff lint and changed-file formatting, mypy, compileall, YAML parsing, the TypeScript CLI build/smoke test, and `git diff --check` pass. Repository-wide Ruff formatting still identifies 13 unmodified files. No live provider or external scanner is used. See the [handoff note](handoff-encoded-secret-guard.md) for exact bounds and results. These checks can detect regressions but cannot prove safety or the absence of other defects.
