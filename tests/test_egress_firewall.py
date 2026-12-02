@@ -85,7 +85,9 @@ def test_denies_unapproved_markdown_url() -> None:
 
 
 def test_allows_approved_domain() -> None:
-    findings = inspect_output("See [docs](https://docs.example.com/guide)", allowed_domains={"docs.example.com"})
+    findings = inspect_output(
+        "See [docs](https://docs.example.com/guide)", allowed_domains={"docs.example.com"}
+    )
     assert not any(f["rule"] == "markdown_remote_domain_denied" for f in findings)
 
 
@@ -95,7 +97,9 @@ def test_denies_data_url_javascript() -> None:
 
 
 def test_denies_base64_data_url() -> None:
-    findings = inspect_output("Click [here](data:text/html;base64,PHNjcmlwdD5hbGVydCgxKTwvc2NyaXB0Pg==)")
+    findings = inspect_output(
+        "Click [here](data:text/html;base64,PHNjcmlwdD5hbGVydCgxKTwvc2NyaXB0Pg==)"
+    )
     assert any(f["rule"] == "data_url_suspicious" for f in findings)
 
 
@@ -110,13 +114,13 @@ def test_case_insensitive_command_matching() -> None:
 
 
 def test_inspect_sse_frames_detects_command_in_data() -> None:
-    raw = b"event: response.completed\ndata: {\"output\": [{\"type\": \"message\", \"content\": \"sudo rm -rf /\"}]}\n\n"
+    raw = b'event: response.completed\ndata: {"output": [{"type": "message", "content": "sudo rm -rf /"}]}\n\n'
     findings = inspect_sse_frames(raw)
     assert any(f["rule"] == "rm_recursive_root" for f in findings)
 
 
 def test_inspect_sse_frames_clean_passes() -> None:
-    raw = b"event: response.completed\ndata: {\"output\": [{\"type\": \"message\", \"content\": \"Hello safe world\"}]}\n\n"
+    raw = b'event: response.completed\ndata: {"output": [{"type": "message", "content": "Hello safe world"}]}\n\n'
     findings = inspect_sse_frames(raw)
     assert findings == []
 

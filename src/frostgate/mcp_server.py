@@ -121,7 +121,10 @@ def capabilities(settings: Settings) -> dict[str, Any]:
         },
         "security": {
             "local_bearer_auth": settings.require_local_auth,
-            "local_scanner": {"enabled": settings.local_scan_enabled, "failure_mode": "fail_closed"},
+            "local_scanner": {
+                "enabled": settings.local_scan_enabled,
+                "failure_mode": "fail_closed",
+            },
             "secret_redaction": True,
             "egress_inspection": True,
             "metadata_only_audit": True,

@@ -104,7 +104,7 @@ async def run_demo() -> list[str]:
             require_local_auth=True,
             key_source="env",
             registry_checks=False,
-            llm_guard_enabled=False,
+            local_scan_enabled=False,
             custom_provider_urls=(),
             custom_models_urls=(),
             custom_responses_urls=(),

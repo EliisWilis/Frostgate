@@ -117,9 +117,7 @@ def _message_strings(value: Any, seen: set[int] | None = None) -> Iterable[str]:
             yield from _message_strings(child, seen)
 
 
-_DOMAIN_LIKE_RE = re.compile(
-    r"^(?:[A-Za-z0-9-]+\.)+([A-Za-z]{2,24})/", re.IGNORECASE
-)
+_DOMAIN_LIKE_RE = re.compile(r"^(?:[A-Za-z0-9-]+\.)+([A-Za-z]{2,24})/", re.IGNORECASE)
 _COMMON_TLDS = frozenset(
     "com net org io dev ai co app cloud xyz info me us uk de id sg jp cn ru br in "
     "au ca fr nl se no es it pl ch at be dk fi cz pt gr tr kr tw hk my th vn ph "

@@ -150,9 +150,7 @@ class FakeNativeProvider:
 
 
 @pytest.mark.asyncio
-async def test_anthropic_native_blocks_command_formed_after_reconstruction(
-    settings, monkeypatch
-):
+async def test_anthropic_native_blocks_command_formed_after_reconstruction(settings, monkeypatch):
     # Regression: the direct native-Anthropic path inspected output only before
     # placeholder reconstruction, so a secret restored into a command could be
     # delivered. The post-reconstruction check must now block it.

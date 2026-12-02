@@ -340,6 +340,7 @@ def _suspicious_data_url(destination: str) -> bool:
 # Core inspection
 # ---------------------------------------------------------------------------
 
+
 def _command_findings(text: str) -> list[dict[str, object]]:
     findings: list[dict[str, object]] = []
     for rule, pattern, message in _COMMAND_RULES:

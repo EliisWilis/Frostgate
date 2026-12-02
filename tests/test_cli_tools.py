@@ -72,9 +72,7 @@ def test_git_scan_clean_diff(tmp_path: Path, capsys: pytest.CaptureFixture[str])
     assert "No potential secrets" in capsys.readouterr().out
 
 
-def test_snapshot_create_then_list(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
+def test_snapshot_create_then_list(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     repo = tmp_path / "repo"
     repo.mkdir()
     _init_repo(repo)

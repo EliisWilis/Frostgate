@@ -49,9 +49,7 @@ def test_observed_providers_snapshot_is_read_only() -> None:
     assert ("radar-snap-ok", True, 10.0) in snapshot
     assert ("radar-snap-down", False, 5.0) in snapshot
     assert all(
-        isinstance(name, str)
-        and isinstance(available, bool)
-        and isinstance(latency, float)
+        isinstance(name, str) and isinstance(available, bool) and isinstance(latency, float)
         for name, available, latency in snapshot
     )
     sorted_names = [name for name, _a, _l in snapshot]

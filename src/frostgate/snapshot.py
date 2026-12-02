@@ -122,8 +122,10 @@ def rollback_snapshot(project_root: Path, ref: str, *, force: bool = False) -> S
     must still ask the human for confirmation; this function performs no prompt.
     """
     root = _resolve_root(project_root)
-    if not isinstance(ref, str) or not ref.startswith(_REF_PREFIX) or any(
-        char.isspace() or char in "\x00\n\r" for char in ref
+    if (
+        not isinstance(ref, str)
+        or not ref.startswith(_REF_PREFIX)
+        or any(char.isspace() or char in "\x00\n\r" for char in ref)
     ):
         raise SnapshotError("Rollback target must be a Frostgate snapshot reference")
     resolved = _git(root, "rev-parse", "--verify", ref)
