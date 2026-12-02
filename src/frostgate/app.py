@@ -1862,9 +1862,7 @@ def create_app(
                 restored = _transform_strings(
                     result, lambda value: reconstruct(value, vault=mapping)[0]
                 )
-                _enforce_restored_output(
-                    "\n".join(_all_strings(restored)), vault.secret_values()
-                )
+                _enforce_restored_output("\n".join(_all_strings(restored)), vault.secret_values())
                 response = JSONResponse(content=restored, headers=provenance_headers(body=restored))
             await _safe_audit(
                 settings,

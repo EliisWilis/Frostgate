@@ -119,9 +119,7 @@ async def _request_chat(app, payload: dict[str, object]):
         return await client.post("/v1/chat/completions", json=payload)
 
 
-async def test_app_does_not_inject_when_disabled(
-    tmp_path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+async def test_app_does_not_inject_when_disabled(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
     import json as json_module
 
     from frostgate.app import create_app
@@ -162,9 +160,7 @@ async def test_app_does_not_inject_when_disabled(
     assert audit["counts"].get("canaries_removed", 0) == 0
 
 
-async def test_app_injects_and_strips_canary(
-    tmp_path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+async def test_app_injects_and_strips_canary(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
     import json as json_module
 
     from frostgate.app import create_app

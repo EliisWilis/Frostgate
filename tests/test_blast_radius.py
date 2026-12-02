@@ -64,15 +64,11 @@ def test_encoded_backslash_traversal_is_blocked(tmp_path: Path) -> None:
 
 
 def test_double_encoded_traversal_is_blocked(tmp_path: Path) -> None:
-    assert _codes("cat ..%252f..%252fetc%252fpasswd", tmp_path) == [
-        "path_outside_project_root"
-    ]
+    assert _codes("cat ..%252f..%252fetc%252fpasswd", tmp_path) == ["path_outside_project_root"]
 
 
 def test_unc_path_is_blocked(tmp_path: Path) -> None:
-    assert _codes("cat \\\\server\\share\\secret", tmp_path) == [
-        "path_outside_project_root"
-    ]
+    assert _codes("cat \\\\server\\share\\secret", tmp_path) == ["path_outside_project_root"]
 
 
 def test_in_root_backslash_relative_path_is_allowed(tmp_path: Path) -> None:

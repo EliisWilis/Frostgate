@@ -89,11 +89,7 @@ def read_git_diff(
         # must never look like an option (e.g. ``--output=...`` or
         # ``--ext-diff``), which would let a caller change Git's behaviour or
         # write files, and it must be a single whitespace-free token.
-        if (
-            not rev
-            or rev.startswith("-")
-            or any(char.isspace() or char in "\x00" for char in rev)
-        ):
+        if not rev or rev.startswith("-") or any(char.isspace() or char in "\x00" for char in rev):
             raise GitScanError("Revision contains invalid characters")
 
     command = ["git", "-C", str(root), "diff", "--no-color", "--no-ext-diff"]

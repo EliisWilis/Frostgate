@@ -99,9 +99,7 @@ async def test_ast_disabled_leaves_payload_unchanged(settings, monkeypatch):
         app,
         {
             "model": "test",
-            "messages": [
-                {"role": "user", "content": "```python\nprint(secret_name)\n```"}
-            ],
+            "messages": [{"role": "user", "content": "```python\nprint(secret_name)\n```"}],
         },
     )
     assert response.status_code == 200
@@ -129,9 +127,7 @@ async def test_ast_enabled_masks_and_restores(settings, monkeypatch):
         app,
         {
             "model": "test",
-            "messages": [
-                {"role": "user", "content": "```python\nprint(secret_name)\n```"}
-            ],
+            "messages": [{"role": "user", "content": "```python\nprint(secret_name)\n```"}],
         },
     )
     assert response.status_code == 200
@@ -162,9 +158,7 @@ async def test_ast_enabled_without_parser_fails_closed(settings, monkeypatch):
         app,
         {
             "model": "test",
-            "messages": [
-                {"role": "user", "content": "```python\nprint(secret_name)\n```"}
-            ],
+            "messages": [{"role": "user", "content": "```python\nprint(secret_name)\n```"}],
         },
     )
     assert response.status_code == 200
