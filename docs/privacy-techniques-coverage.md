@@ -1,6 +1,6 @@
 # Tinjauan cakupan 15 teknik privasi Frostgate
 
-Tinjauan ini memetakan seluruh 15 teknik dari daftar yang diunggah ke kode Frostgate, bukan menyatakan semuanya sudah tersedia. Perubahan sebelumnya menambahkan deteksi kandidat NIK/nomor ponsel Indonesia secara opt-in dan kebijakan fail-closed untuk summarizer lokal. Perubahan terbaru menambahkan generator fixture lokal berbasis skema sederhana; hasil validasi terbaru dirangkum di bagian akhir.
+Tinjauan ini memetakan seluruh 15 teknik dari daftar yang diunggah ke kode Frostgate, bukan menyatakan semuanya sudah tersedia. Perubahan sebelumnya menambahkan deteksi kandidat NIK/nomor ponsel Indonesia secara opt-in dan kebijakan fail-closed untuk summarizer lokal. Perubahan terbaru menambahkan generator fixture lokal berbasis skema sederhana serta utilitas k-anonymity terbatas untuk tabel JSONL terstruktur; hasil validasi terbaru dirangkum di bagian akhir.
 
 ## Pembersihan dan penyamaran data
 
@@ -18,7 +18,9 @@ Ini adalah pseudonimisasi, bukan anonimisasi. Kunci pemetaan tetap berada di mem
 
 ### 3. k-anonymity dan generalisasi
 
-**Status: belum diterapkan.** Frostgate tidak menggeneralisasi tanggal lahir, gaji, atau atribut lain pada prompt bebas, dan tidak menghitung ukuran cohort. Klaim k-anonymity hanya layak untuk dataset terstruktur setelah quasi-identifier, populasi pembanding, batas rilis, dan nilai k ditentukan serta diuji. Generalisasi pada teks bebas tidak otomatis memberi jaminan k-anonymity. Panduan NIST tentang de-identifikasi menekankan perlunya menilai risiko re-identifikasi dan utilitas, bukan hanya mengubah format nilai. [2]
+**Status: parsial; utilitas lokal terbatas untuk tabel scalar JSONL tersedia, bukan transformasi prompt/proxy.** Perintah `frostgate k-anonymize --input JSONL_PATH --policy POLICY_JSON` menerima policy eksplisit berisi `k`, kolom quasi-identifier (QI), kolom identitas langsung yang dibuang, allowlist kolom keluaran, dan tingkat generalisasi deterministik yang dibatasi: integer bucket, string prefix, category map eksplisit, atau wildcard. Semua kolom masukan harus diklasifikasikan; nilai non-scalar, kunci JSON duplikat, file/record berlebih, dan policy tak dikenal ditolak. Seluruh data divalidasi sebelum baris JSONL apa pun ditulis ke stdout; ringkasan stderr hanya berisi jumlah agregat. Kelas ekuivalensi final di bawah `k` dihapus seluruhnya dan ukuran setiap kelas yang dilepas diperiksa kembali.
+
+Jaminan yang diuji hanya: di **rilis hasil ini**, tidak ada dua baris yang berbeda pada QI yang **dideklarasikan** dengan kelas berukuran kurang dari `k`. Operator tetap harus mengetahui QI relevan dan populasi pembanding; utilitas ini tidak menemukan keduanya otomatis. Transformasi tidak menjamin perlindungan atribut sensitif (misalnya semua anggota kelas dapat berbagi nilai `segment` yang sama), tidak mengatasi linkage dengan sumber luar atau akumulasi beberapa rilis, tidak menyatakan hasil representatif bagi populasi yang lebih luas, dan bukan Differential Privacy. Tidak ada dukungan prompt bebas atau klaim untuk keseluruhan dataset organisasi. Panduan NIST tentang de-identifikasi menekankan perlunya menilai risiko re-identifikasi dan utilitas, bukan hanya mengubah format nilai. [2]
 
 ### 4. Differential Privacy untuk teks
 
@@ -84,15 +86,15 @@ Perubahan ini menetapkan `hybrid_summarize_fail_closed: true` secara default. Ji
 
 ## Perubahan yang dapat diuji dan keputusan batas
 
-Perubahan sebelumnya menambahkan dua pengaturan validasi ketat: `indonesian_pii_redaction_enabled` nonaktif secara default, dan `hybrid_summarize_fail_closed` aktif secara default. Pekerjaan ini menambahkan `frostgate synthetic-data`, utilitas lokal satu-kali yang hanya memproses skema eksplisit dan menulis JSONL ke stdout. Kandidat angka Indonesia diteruskan ke redaktor umum sehingga placeholder dan pemulihan tetap request-scoped. Redaksi kandidat dihubungkan ke Chat, Responses, adapter Chat yang diterjemahkan, serta jalur native.
+Perubahan sebelumnya menambahkan dua pengaturan validasi ketat: `indonesian_pii_redaction_enabled` nonaktif secara default, dan `hybrid_summarize_fail_closed` aktif secara default. Pekerjaan ini menambahkan `frostgate synthetic-data`, utilitas lokal satu-kali yang hanya memproses skema eksplisit dan menulis JSONL ke stdout, serta `frostgate k-anonymize` untuk transformasi tabel JSONL lokal di luar jalur proxy. Kandidat angka Indonesia diteruskan ke redaktor umum sehingga placeholder dan pemulihan tetap request-scoped. Redaksi kandidat dihubungkan ke Chat, Responses, adapter Chat yang diterjemahkan, serta jalur native.
 
 Tes baru memakai NIK/nomor ponsel sintetis dan provider tiruan. Uji ringkasan memalsukan respons lokal dan memverifikasi bahwa mode strict tidak menghubungi provider eksternal, sementara mode passthrough hanya terjadi bila pengaturan fail-open dinonaktifkan secara eksplisit. Hasil aktual seluruh suite, lint, type-check, demo offline, dan pemeriksaan diff dicatat saat validasi akhir.
 
-Yang ditunda bukan dianggap selesai: NER produksi, k-anonymity, DP-Text formal, program slicing, FPE, generator data sintetis berbasis distribusi kompleks atau data sumber, HE/SMPC, split inference, orkestrasi multi-provider, local RAG, dan TEE. Masing-masing memerlukan desain, dependensi, atau infrastruktur berbeda dan tidak dapat diberi jaminan hanya dengan menambahkan nama opsi konfigurasi.
+Yang ditunda bukan dianggap selesai: NER produksi, penerapan k-anonymity pada prompt bebas atau alur proxy, DP-Text formal, program slicing, FPE, generator data sintetis berbasis distribusi kompleks atau data sumber, HE/SMPC, split inference, orkestrasi multi-provider, local RAG, dan TEE. Masing-masing memerlukan desain, dependensi, atau infrastruktur berbeda dan tidak dapat diberi jaminan hanya dengan menambahkan nama opsi konfigurasi.
 
 ## Validasi
 
-Perintah `PYTHONPATH=src pytest -q` menyelesaikan **358 tes** setelah penambahan generator dan tes CLI. `ruff check src tests`, `ruff format --check src tests`, `mypy src`, dan `python -m compileall -q src tests` juga lulus pada revisi ini; pemeriksaan `git diff --check` dijalankan saat finalisasi perubahan. Perintah `frostgate synthetic-data --schema examples/synthetic-data-schema.json --count 3 --seed 42` menghasilkan tiga baris JSONL lokal yang dapat diparse. Demo `examples/privacy_pipeline_demo.py` tetap berjalan lokal dengan secret sintetis; penggantian AST dilewati karena parser/grammar opsional tidak tersedia. Tidak ada tes atau demo yang mengirim prompt/secret ke provider hidup maupun scanner eksternal.
+`PYTHONPATH=src pytest -q` lulus dengan **382 tes**. `ruff check src tests`, `ruff format --check src tests`, `mypy src`, `python -m compileall -q src tests`, dan `git diff --check` juga lulus. Demo `frostgate k-anonymize` memakai fixture sintetis lokal (`k=3`, 6 input, 3 dirilis, 3 disuppress) dan memastikan ID langsung tidak ada di JSONL hasil; output stdout dapat diparse sebagai tiga baris JSON. Tes meliputi generalisasi, penghapusan ID, suppression kelas penuh, k lebih besar dari jumlah record, NaN/Infinity, nested/non-scalar dan JSON duplikat, batas ukuran masukan, serta pascakondisi ukuran kelas. Tidak ada tes atau demo yang mengirim prompt/secret ke provider hidup maupun scanner eksternal.
 
 ## Referensi
 

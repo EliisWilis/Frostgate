@@ -29,6 +29,17 @@ from frostgate.ingress.git_secret_guard import (
     read_git_diff,
     scan_diff_text,
 )
+from frostgate.k_anonymity import (
+    MAX_JSONL_BYTES,
+    MAX_JSONL_LINE_BYTES,
+    MAX_OUTPUT_BYTES,
+    MAX_POLICY_BYTES,
+    KAnonymityError,
+    anonymize_records,
+)
+from frostgate.k_anonymity import (
+    MAX_RECORDS as MAX_K_ANONYMITY_RECORDS,
+)
 from frostgate.snapshot import (
     SnapshotError,
     create_snapshot,
@@ -789,6 +800,99 @@ def synthetic_data_command(
         typer.echo(json.dumps(record, ensure_ascii=False, allow_nan=False, sort_keys=True))
 
 
+@app.command("k-anonymize")
+def k_anonymize_command(
+    input: Path = typer.Option(..., "--input", help="Local JSONL scalar-table input"),
+    policy: Path = typer.Option(..., "--policy", help="Explicit local k-anonymity policy JSON"),
+) -> None:
+    """Generalize quasi-identifiers and suppress small groups; writes released JSONL to stdout."""
+
+    def reject_duplicate_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:
+        parsed: dict[str, object] = {}
+        for key, value in pairs:
+            if key in parsed:
+                raise KAnonymityError("duplicate JSON object keys are not allowed")
+            parsed[key] = value
+        return parsed
+
+    def reject_non_finite(value: str) -> None:
+        raise KAnonymityError("non-finite JSON numbers are not allowed")
+
+    input_path = input.expanduser()
+    policy_path = policy.expanduser()
+    try:
+        if input_path.is_symlink() or not input_path.is_file():
+            raise KAnonymityError("input path must be a regular, non-symlink file")
+        if policy_path.is_symlink() or not policy_path.is_file():
+            raise KAnonymityError("policy path must be a regular, non-symlink file")
+        if policy_path.stat().st_size > MAX_POLICY_BYTES:
+            raise KAnonymityError("policy file exceeds the local size limit")
+        if input_path.stat().st_size > MAX_JSONL_BYTES:
+            raise KAnonymityError("JSONL input exceeds the local size limit")
+
+        policy_text = policy_path.read_text(encoding="utf-8")
+        try:
+            parsed_policy = json.loads(
+                policy_text,
+                object_pairs_hook=reject_duplicate_keys,
+                parse_constant=reject_non_finite,
+            )
+        except (json.JSONDecodeError, RecursionError):
+            raise KAnonymityError("policy JSON is invalid") from None
+
+        input_bytes = input_path.read_bytes()
+        if len(input_bytes) > MAX_JSONL_BYTES:
+            raise KAnonymityError("JSONL input exceeds the local size limit")
+        input_text = input_bytes.decode("utf-8")
+        lines = input_text.splitlines()
+        if not lines:
+            raise KAnonymityError("JSONL input must contain at least one record")
+        if len(lines) > MAX_K_ANONYMITY_RECORDS:
+            raise KAnonymityError("JSONL input contains too many records")
+        records: list[object] = []
+        for line_number, line in enumerate(lines, start=1):
+            if not line.strip():
+                raise KAnonymityError(f"JSONL line {line_number} is blank")
+            if len(line.encode("utf-8")) > MAX_JSONL_LINE_BYTES:
+                raise KAnonymityError(f"JSONL line {line_number} exceeds the local size limit")
+            try:
+                records.append(
+                    json.loads(
+                        line,
+                        object_pairs_hook=reject_duplicate_keys,
+                        parse_constant=reject_non_finite,
+                    )
+                )
+            except (json.JSONDecodeError, RecursionError):
+                raise KAnonymityError(f"JSONL line {line_number} is invalid JSON") from None
+            except KAnonymityError as exc:
+                raise KAnonymityError(f"JSONL line {line_number}: {exc}") from None
+
+        result = anonymize_records(records, parsed_policy)
+        output_lines = [
+            json.dumps(record, ensure_ascii=False, allow_nan=False, sort_keys=True)
+            for record in result.records
+        ]
+        output_text = "\n".join(output_lines) + ("\n" if output_lines else "")
+        if len(output_text.encode("utf-8")) > MAX_OUTPUT_BYTES:
+            raise KAnonymityError("released JSONL exceeds the local output size limit")
+    except KAnonymityError as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(2)
+    except (OSError, UnicodeError):
+        typer.echo("Input or policy file could not be read as bounded UTF-8 data.", err=True)
+        raise typer.Exit(2)
+
+    sys.stdout.write(output_text)
+    generalized_fields = sum(level > 0 for level in result.generalization_levels.values())
+    typer.echo(
+        "k-anonymity release: "
+        f"k={result.k} input={result.input_count} released={result.released_count} "
+        f"suppressed={result.suppressed_count} generalized_fields={generalized_fields}",
+        err=True,
+    )
+
+
 def main() -> None:
     args = sys.argv[1:]
     wants_help = not args or "--help" in args or "-h" in args
@@ -828,7 +932,15 @@ def main() -> None:
                             "Use an OpenAI Chat Completions-compatible HTTPS endpoint; the /models URL is derived when omitted."
                         )
                 return
-        if command in {"init", "start", "mcp", "audit", "doctor", "synthetic-data"}:
+        if command in {
+            "init",
+            "start",
+            "mcp",
+            "audit",
+            "doctor",
+            "synthetic-data",
+            "k-anonymize",
+        }:
             usage = {
                 "init": "Usage: frostgate init [--project-root PATH] [--provider NAME] [--force]",
                 "start": "Usage: frostgate start [--host LOOPBACK_IP] [--port PORT] [--config PATH]",
@@ -836,6 +948,7 @@ def main() -> None:
                 "audit": "Usage: frostgate audit [--limit 1..500] [--config PATH]",
                 "doctor": "Usage: frostgate doctor [--config PATH]",
                 "synthetic-data": "Usage: frostgate synthetic-data --schema PATH [--count 1..1000] [--seed INTEGER]",
+                "k-anonymize": "Usage: frostgate k-anonymize --input JSONL_PATH --policy POLICY_JSON",
             }[command]
             typer.echo(usage)
             return
@@ -854,6 +967,7 @@ def main() -> None:
         typer.echo("  provenance  Manage output-provenance signing keys")
         typer.echo("  honey-token Manage synthetic honey-token canary keys")
         typer.echo("  synthetic-data Generate local JSONL fixtures from an explicit schema")
+        typer.echo("  k-anonymize  Generalize a local table and suppress undersized QI groups")
         typer.echo("")
         typer.echo("Run frostgate COMMAND --help for command usage.")
         return

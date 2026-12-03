@@ -27,6 +27,7 @@ Frostgate is an early-stage local gateway for AI coding agents, designed to help
 - Optionally enable Anthropic Messages and Gemini GenerateContent adapters; both are disabled by default and cover only a mapped subset.
 - Use the optional interactive, plain-text TypeScript/Node terminal client for chat, read-only agent calls, model discovery, and delegating supported Python commands.
 - Generate bounded local JSONL test fixtures from an explicit schema with `frostgate synthetic-data`; it reads no source dataset and is not an anonymizer or Differential Privacy mechanism.
+- Apply limited k-anonymity to a local scalar JSONL table with `frostgate k-anonymize`, an explicit quasi-identifier policy, output allowlist, and suppression of every final class smaller than `k`; it is not a universal anonymizer or a Differential Privacy mechanism.
 
 The repository includes a real offline demonstration rather than a hosted AI playground: it uses synthetic provider responses to exercise authentication, model listing, and chat completion without a real key or external network call.
 
@@ -500,6 +501,7 @@ The Python CLI is `frostgate`. The TypeScript/Node front end is `frostgate-node`
 | `frostgate provider use NAME [--model MODEL] [--config PATH]` | Select one built-in or registered provider explicitly. |
 | `frostgate provider add NAME --url URL [--models-url URL] [--responses-url URL] [--model MODEL] [--keyring]` | Register a trusted HTTPS OpenAI-compatible provider and optional model-catalog URL; API keys are never command-line arguments. |
 | `frostgate synthetic-data --schema PATH [--count 1..1000] [--seed INTEGER]` | Generate local JSONL fixtures from a small explicit schema; no sample dataset or provider is read or contacted. |
+| `frostgate k-anonymize --input JSONL_PATH --policy POLICY_JSON` | Locally generalize declared quasi-identifiers, drop direct identifiers, emit only allowlisted fields, and suppress whole classes smaller than `k`. |
 | `frostgate audit [--limit 1..500] [--config PATH]` | Display recent metadata-only audit records; default limit is 50. |
 | `frostgate config list [--config PATH]` | Print effective policy settings as YAML without provider credentials. |
 | `frostgate config get KEY [--config PATH]` | Print one effective setting. |
@@ -519,6 +521,16 @@ frostgate synthetic-data --schema examples/synthetic-data-schema.json --count 5 
 ```
 
 The command supports scalar strings (length bounds or enum), integers and numbers (finite minimum/maximum bounds or enum), and booleans. Nested objects/arrays and other JSON Schema keywords are rejected rather than silently ignored. Do not put real values in schema enums: the generator copies enum values into its output. The optional seed is only for reproducibility, not cryptographic randomness. This produces test fixtures only; it does not model a dataset's distribution, establish anonymity, or provide differential privacy.
+
+Run the table transformer on the clearly synthetic example files:
+
+```sh
+frostgate k-anonymize \
+  --input examples/k-anonymity-input.jsonl \
+  --policy examples/k-anonymity-policy.json > released.jsonl
+```
+
+It validates the bounded input and policy before writing any rows; released JSONL goes to stdout and only aggregate counts go to stderr. The policy must classify every input column as either an output field or a direct identifier to drop, declare all quasi-identifiers among output fields, and specify explicit generalization levels. Supported rules are integer buckets, string prefixes, explicit category maps, and wildcarding. Any final quasi-identifier equivalence class smaller than `k` is suppressed in full, and the result is checked against that postcondition. This is a local one-release transformation, not a general-purpose data anonymizer: the operator must identify the relevant quasi-identifiers and comparison population. It does not prevent sensitive-attribute disclosure, account for repeated releases or outside linkage, or provide population-wide anonymity or differential privacy.
 
 For help on an individual command, run `frostgate COMMAND --help`, for example `frostgate provider add --help`. The Python executable is required for delegated commands from the Node client.
 
@@ -556,6 +568,7 @@ See the full [security module matrix](docs/security-module-matrix.md) for eviden
 - **Provider data still leaves the machine.** Redaction is incomplete; all remaining request content is sent to the selected provider. Provider retention is governed by that provider and the account’s settings. Local metadata-only audit does not mean zero upstream retention. The gateway forwards Responses fields such as `store` and `previous_response_id`; it does not force `store: false`.
 - **Localhost is not a boundary against the same account.** The service uses plain HTTP on loopback. A same-user process or malware with access to the local token can call it. There is no application-level rate limit. Do not expose it to a LAN or public network.
 - **Heuristics can miss or block content.** Path rules, secret patterns, entropy thresholds, prompt scanning, command/link inspection, and package metadata checks have false positives and false negatives. They are not substitutes for least-privilege agent permissions or an OS sandbox.
+- **The local k-anonymity utility has a narrow release scope.** Its class-size check covers only the quasi-identifiers in the supplied policy and this one transformed table. The operator must choose the relevant comparison population and quasi-identifiers; the utility does not prevent sensitive-attribute disclosure, outside linkage, or cumulative risk across repeated releases, and it is not differential privacy.
 - **Responses are buffered.** Inspection delays delivery and uses memory up to the response byte limit. SSE is replayed after inspection, not forwarded incrementally.
 - **Custom DNS is not pinned.** Public DNS is validated, but validation and connection are not atomic; DNS rebinding/TOCTOU remains a residual risk.
 - **Optional checks have costs and limits.** The local scanner is disabled by default and is heuristic. Registry checks are disabled by default and send queried package names to public PyPI/npm endpoints. Provider privacy preferences are not guarantees.

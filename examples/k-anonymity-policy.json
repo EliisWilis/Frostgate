@@ -1,0 +1,24 @@
+{
+  "k": 3,
+  "direct_identifiers": ["person_id"],
+  "output_fields": ["age", "district", "segment"],
+  "quasi_identifiers": {
+    "age": [
+      {
+        "type": "integer_bucket",
+        "width": 10,
+        "origin": 0
+      }
+    ],
+    "district": [
+      {
+        "type": "category_map",
+        "values": {
+          "North": "Metro",
+          "South": "Metro",
+          "East": "Metro"
+        }
+      }
+    ]
+  }
+}

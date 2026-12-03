@@ -1,0 +1,6 @@
+{"person_id":"synthetic-001","age":21,"district":"North","segment":"alpha"}
+{"person_id":"synthetic-002","age":22,"district":"North","segment":"beta"}
+{"person_id":"synthetic-003","age":23,"district":"North","segment":"alpha"}
+{"person_id":"synthetic-004","age":41,"district":"South","segment":"beta"}
+{"person_id":"synthetic-005","age":42,"district":"South","segment":"alpha"}
+{"person_id":"synthetic-006","age":61,"district":"East","segment":"beta"}
