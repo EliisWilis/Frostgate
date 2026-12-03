@@ -122,7 +122,11 @@ async def test_anthropic_messages_redacts_and_keeps_provider_key_separate(
     base_settings, monkeypatch
 ):
     monkeypatch.setenv("FROSTGATE_ANTHROPIC_API_KEY", "upstream-anthropic-key")
-    base_settings = replace(base_settings, require_local_auth=True)
+    base_settings = replace(
+        base_settings,
+        require_local_auth=True,
+        indonesian_pii_redaction_enabled=True,
+    )
     token = "local-frostgate-token-with-at-least-32-characters"
     base_settings.token_path.write_text(token, encoding="ascii")
     base_settings.token_path.chmod(0o600)
@@ -137,13 +141,20 @@ async def test_anthropic_messages_redacts_and_keeps_provider_key_separate(
     provider = NativeProvider(json.dumps(body).encode(), "application/json")
     app = _app(base_settings, provider)
     secret = "sk-proj-ABCDEFGHIJKLMNOPQRSTUV"
+    nik = "3175082301940001"
+    phone = "+62 812-3456-7890"
     response = await _post(
         app,
         "/v1/messages",
         {
             "model": "claude-test",
             "max_tokens": 100,
-            "messages": [{"role": "user", "content": f"Use {secret}"}],
+            "messages": [
+                {
+                    "role": "user",
+                    "content": f"Use {secret}; NIK {nik}; phone {phone}",
+                }
+            ],
         },
         {
             "x-api-key": token,
@@ -163,6 +174,8 @@ async def test_anthropic_messages_redacts_and_keeps_provider_key_separate(
     assert "Authorization" not in kwargs["headers"]
     assert token not in json.dumps(kwargs["headers"])
     assert secret not in json.dumps(kwargs["json"])
+    assert nik not in json.dumps(kwargs["json"])
+    assert phone not in json.dumps(kwargs["json"])
     assert "__FROSTGATE_SEC_" in json.dumps(kwargs["json"])
     audit = base_settings.audit_path.read_text(encoding="utf-8")
     assert secret not in audit

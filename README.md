@@ -60,6 +60,7 @@ For requests that pass policy, the main path can:
 
 - Check recognizable file-path references against the configured project root and `.privacyignore` patterns. This is a text-reference filter, not filesystem confinement.
 - Replace recognized secrets with request-scoped placeholders before forwarding, then restore only exact placeholders after response checks. Detection is heuristic and does not guarantee secure erasure.
+- Optionally scan 16-digit numeric strings and Indonesian mobile-number-shaped strings with `indonesian_pii_redaction_enabled: true`. These are candidate patterns only, may match unrelated values, and do not validate a NIK or phone subscription.
 - Run the optional local scanner when explicitly enabled. It is disabled by default and is a dependency-free, in-process scanner; when enabled, any scan failure blocks the request.
 - Inspect buffered model output for a limited set of risky shell-command patterns and unapproved Markdown links. This is a heuristic content check, not command-execution control.
 - Optionally query public PyPI/npm registries about package names suggested in response text. This is not an install interceptor and discloses queried package names to those registries.
@@ -167,6 +168,8 @@ Keep this process running. The service listens at `http://127.0.0.1:8080` by def
 
 The `init` command can offer to store a provider key in an available OS keyring. Use that option only if the selected system keyring has a secure, working backend. The Python CLI also supports `frostgate start --port 8081` and `frostgate start --config /path/to/private-config.yaml`. It refuses non-loopback bind addresses.
 
+Locale-specific numeric redaction is disabled by default. It can be enabled in the private YAML configuration with `indonesian_pii_redaction_enabled: true`; it replaces number-shaped candidates reversibly for the current request, not as anonymization or identity verification.
+
 Inspect the effective policy without printing provider credentials with `frostgate config list`. Read or change one setting with `frostgate config get KEY` and `frostgate config set KEY VALUE`; `frostgate config unset KEY` restores the default. Values are parsed as YAML and validated before the private config file is replaced.
 
 ## Protecting your data
@@ -175,6 +178,7 @@ Frostgate reduces accidental disclosure; it does not make provider-bound prompts
 
 - **Keep the two credentials separate.** The upstream provider key stays in the Frostgate service environment or OS keyring. Agents receive only the local Frostgate bearer token from `~/.frostgate/local-token`, which is created as an owner-only file.
 - **Filter before forwarding.** Recognized file-path references are checked against the configured project root and `.privacyignore`. Recognized secrets are replaced with request-scoped placeholders before the request leaves the machine, then exact placeholders are restored only after response checks.
+- **Optional Indonesian numeric candidates.** `indonesian_pii_redaction_enabled` applies narrow regexes to 16-digit values and Indonesian mobile-number-shaped strings across supported request paths. It may have false positives and does not detect names, addresses, bank accounts, or all forms of NIK/phone numbers.
 - **Bound the request and response.** Request and response byte limits, buffered inspection, optional local scanning, and heuristic egress checks are applied before delivery. The local scanner is disabled by default; when enabled, a scan failure blocks the request.
 - **Opt in to encoded-secret checking.** `encoded_secret_check_enabled` defaults to `false`; when enabled it blocks buffered output matching request-scoped plaintext or supported Base64/Base64URL, hex, and percent-encoded forms, including after native Anthropic/Gemini placeholder reconstruction. The matcher has explicit candidate and value-size limits, so it can miss transformed, segmented, or over-limit values and is not proof of exfiltration.
 - **Keep local state local.** Audit records are bounded, owner-only, and metadata-only by design: prompts, provider responses, API keys, and reversible secret mappings are not intended to be logged. A failed audit write withholds the response instead of silently dropping the event.
@@ -325,6 +329,8 @@ Select the active upstream on the Frostgate service, not separately in each agen
 The example policy [`config.example.yaml`](config.example.yaml) contains no API keys. Defaults include a 2,000,000-byte request limit, an 8,000,000-byte response limit, local auth enabled, registry checks disabled, the local scanner disabled, and the encoded-secret output check disabled. Optional fields include `allowed_domains`, custom providers, audit/token paths, and the project root. Use a private config file; never add credentials to YAML.
 
 `encoded_secret_check_enabled` is an opt-in, fail-closed check on buffered output. When true, Frostgate compares request-scoped secret values against plaintext and Base64/Base64URL, hex, and percent-encoded forms, including after placeholder reconstruction on Chat, Responses, and native Anthropic/Gemini JSON/SSE paths. It caps the request-scoped secret set at 64 values of at most 4,096 UTF-8 bytes each; decoded candidate tokens are at most 8,192 characters for Base64/hex and 4,096 percent-encoded bytes (12,288 characters). Secret values shorter than 8 characters and over-limit tokens/values are not checked, so false negatives remain possible. A match withholds the response; it is a heuristic signal, not proof of provider exfiltration. The capability endpoint reports whether this control is enabled.
+
+When `hybrid_summarize_enabled` is true, an eligible last user message is sent to loopback Ollama for summarization. The local Ollama process receives that message. A failed, empty, unchanged, or longer-than-input summary blocks the request by default (`hybrid_summarize_fail_closed: true`); setting this to `false` explicitly permits forwarding the original text. Short messages are not summarized and pass through unchanged. This is a local-recipient disclosure, not a privacy guarantee or semantic-preservation guarantee.
 
 ### Model discovery for agents
 
@@ -517,14 +523,14 @@ The project was audited against a 20-module target. **None of the 20 modules is 
 | 3 | Project path blast-radius sandbox | Partial | Recognized path references are checked; this is not an OS/filesystem sandbox. |
 | 4 | Git history/staged-diff secret guard | Missing | No Git history or index inspection. |
 | 5 | Indirect prompt-injection stripping | Missing | No provenance-aware injection/Unicode sanitizer. |
-| 6 | Secret, PII, and entropy redaction | Partial | Pattern and entropy heuristics with placeholders; detection is incomplete. |
-| 7 | AST code anonymizer | Partial | Opt-in helper exists but is not integrated into ingress; renaming is not scope-aware. |
+| 6 | Secret, PII, and entropy redaction | Partial | Pattern and entropy heuristics with placeholders; optional Indonesian number-shaped candidates are supported but not identity-validated. Detection is incomplete. |
+| 7 | AST code anonymizer | Partial | Opt-in fenced-code transform is wired on Chat and translated adapters; parser availability and scope/semantic safety remain limited. |
 | 8 | Topology/comment scrubber | Missing | No integrated topology or comment scrubber. |
 | 9 | Differential privacy on constants | Missing / not implemented as proposed | No differential privacy. Reversible numeric scaling is not differential privacy and must not be described as such. |
-| 10 | Synthetic cryptographic honey token | Partial | Opt-in helper exists but is not wired into the proxy by default. |
+| 10 | Synthetic cryptographic honey token | Partial | Opt-in canary is wired on Chat and translated-adapter paths; an echo is an observation, not proof of provider training. |
 | 11 | Split inference across providers | Partial | Planning helper only; no two-provider request orchestration. |
-| 12 | Traffic padding and temporal jitter | Missing | No traffic-obfuscation control. |
-| 13 | Hybrid local/cloud prompt splitter | Partial | Optional local summarizer helper is not part of the request pipeline. |
+| 12 | Traffic padding and temporal jitter | Missing | Bounded optional pre-forward jitter exists, but it does not hide timing patterns and adds no padding. |
+| 13 | Hybrid local/cloud prompt splitter | Partial | Optional loopback summarizer is wired on Chat and translated adapters; eligible failures block by default, but Responses and direct native paths are not summarized. |
 | 14 | ZDR routing and quota radar | Partial | Direct routing and bounded same-provider retries; no ZDR guarantee, key rotation, cross-provider fallback, or integrated quota radar. |
 | 15 | Hallucinated-package guard | Partial | Optional response-text checks for PyPI/npm; does not intercept actual install commands. |
 | 16 | Semantic egress firewall | Partial | Integrated heuristic checks on buffered output; not an execution sandbox. |
@@ -533,7 +539,7 @@ The project was audited against a 20-module target. **None of the 20 modules is 
 | 19 | De-anonymizer and transparency audit | Partial | Exact secret placeholders can be restored; other mapping types are not wired into the app. |
 | 20 | Cryptographic output provenance signer | Missing | No output signing or provenance verification. |
 
-See the full [security module matrix](docs/security-module-matrix.md) for evidence, limitations, and follow-up priorities. The current matrix contains 13 partial and 7 missing modules; Modules 1, 2, 8, and 9 have explicit deferred/do-not-implement decisions, and no module is complete. Do not advertise this project as “20/20 modules complete,” a zero-trust sandbox, or a differential-privacy system.
+See the full [security module matrix](docs/security-module-matrix.md) for evidence, limitations, and follow-up priorities, and the [coverage review of all 15 privacy techniques](docs/privacy-techniques-coverage.md) for the implementation choices, deferred dependencies, and research sources. The current matrix contains 13 partial and 7 missing modules; Modules 1, 2, 8, and 9 have explicit deferred/do-not-implement decisions, and no module is complete. Do not advertise this project as “20/20 modules complete,” a zero-trust sandbox, or a differential-privacy system.
 
 ## Security, privacy, and operational limits
 
@@ -573,6 +579,7 @@ The Node package can also be linked locally as `frostgate-node` with `npm link`.
 - [Issue backlog: skills and tools](docs/issue-backlog.md)
 - [Security review](docs/security-review.md)
 - [20-module security matrix](docs/security-module-matrix.md)
+- [Coverage review of all 15 requested privacy techniques](docs/privacy-techniques-coverage.md)
 - [Encoded-secret guard handoff and validation](docs/handoff-encoded-secret-guard.md)
 - [Agent integration guide](docs/agent-integrations.md)
 - [Codex gateway/protocol research](docs/codex-gateway-research.md)

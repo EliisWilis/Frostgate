@@ -51,6 +51,12 @@ _PRIVATE_IPV6_PATTERN: Final[re.Pattern[str]] = re.compile(
     r"\b(?:fc|fd)[0-9a-f]{2}:[0-9a-f:]{2,}\b|\bfe80:[0-9a-f:]{2,}\b",
     re.IGNORECASE,
 )
+# Opt-in locale-specific PII candidates. These patterns do not validate that a
+# number is actually an Indonesian identity or phone number.
+_INDONESIAN_PII_PATTERNS: Final[tuple[re.Pattern[str], ...]] = (
+    re.compile(r"(?<!\d)\d{16}(?!\d)"),
+    re.compile(r"(?<![A-Za-z0-9_])(?:\+62|62|0)[ .-]?8[1-9](?:[ .-]?\d){7,10}(?!\d)"),
+)
 # Authentication scheme words are not secrets; redacting them corrupts the
 # header shape without protecting any credential.
 _AUTH_SCHEMES: Final[frozenset[str]] = frozenset(
@@ -184,7 +190,7 @@ def _shannon_entropy(value: str) -> float:
     return -sum((count / length) * math.log2(count / length) for count in counts.values())
 
 
-def _collect_spans(text: str) -> list[tuple[int, int]]:
+def _collect_spans(text: str, *, include_indonesian_pii: bool = False) -> list[tuple[int, int]]:
     """Find sensitive spans using known token formats and entropy heuristics."""
     spans: list[tuple[int, int]] = []
     for pattern in _SECRET_PATTERNS:
@@ -217,6 +223,10 @@ def _collect_spans(text: str) -> list[tuple[int, int]]:
         ):
             spans.append(match.span())
 
+    if include_indonesian_pii:
+        for pattern in _INDONESIAN_PII_PATTERNS:
+            spans.extend(match.span() for match in pattern.finditer(text))
+
     if not spans:
         return []
     spans.sort()
@@ -232,7 +242,9 @@ def _collect_spans(text: str) -> list[tuple[int, int]]:
     return merged
 
 
-def find_secret_spans(text: str) -> tuple[tuple[int, int], ...]:
+def find_secret_spans(
+    text: str, *, include_indonesian_pii: bool = False
+) -> tuple[tuple[int, int], ...]:
     """Return sensitive character spans without exposing matched values.
 
     This is a read-only view over the same patterns used by :func:`redact_text`,
@@ -240,20 +252,32 @@ def find_secret_spans(text: str) -> tuple[tuple[int, int], ...]:
     """
     if not isinstance(text, str):
         raise TypeError("text must be a string")
-    return tuple(_collect_spans(text))
+    if type(include_indonesian_pii) is not bool:
+        raise TypeError("include_indonesian_pii must be a boolean")
+    return tuple(_collect_spans(text, include_indonesian_pii=include_indonesian_pii))
 
 
-def redact_text(text: str, vault: SessionVault) -> tuple[str, int]:
+def redact_text(
+    text: str,
+    vault: SessionVault,
+    *,
+    include_indonesian_pii: bool = False,
+) -> tuple[str, int]:
     """Replace detected secrets with vault placeholders.
 
     Returns the redacted text and the number of distinct secret spans replaced.
-    No scanner dependency is required; redaction is performed locally.
+    No scanner dependency is required; redaction is performed locally. When
+    ``include_indonesian_pii`` is enabled, 16-digit and Indonesian mobile
+    number-shaped spans are also treated as candidates. This is not identity
+    validation and may redact unrelated numeric values.
     """
     if not isinstance(text, str):
         raise TypeError("text must be a string")
     if not isinstance(vault, SessionVault):
         raise TypeError("vault must be a SessionVault")
-    spans = _collect_spans(text)
+    if type(include_indonesian_pii) is not bool:
+        raise TypeError("include_indonesian_pii must be a boolean")
+    spans = _collect_spans(text, include_indonesian_pii=include_indonesian_pii)
     if len(spans) > _MAX_REDACTION_SPANS:
         # Refuse oversized inputs rather than redacting only a prefix and
         # accidentally forwarding the remaining candidate secrets.

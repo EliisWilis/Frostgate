@@ -65,6 +65,21 @@ def test_known_api_key_is_redacted() -> None:
     assert "sk-proj-ABCDEFGHIJKLMNOP1234" not in redacted
 
 
+def test_indonesian_number_candidates_are_opt_in_and_reversible() -> None:
+    original = "NIK 3175082301940001, phone +62 812-3456-7890"
+    default_redacted, default_count = redact_text(original, SessionVault())
+    assert default_count == 0
+    assert default_redacted == original
+
+    vault = SessionVault()
+    redacted, count = redact_text(original, vault, include_indonesian_pii=True)
+    assert count == 2
+    assert "3175082301940001" not in redacted
+    assert "+62 812-3456-7890" not in redacted
+    assert restore_text(redacted, vault) == original
+    assert len(find_secret_spans(original, include_indonesian_pii=True)) == 2
+
+
 def test_redact_then_restore_roundtrip() -> None:
     vault = SessionVault()
     original = "email bob@example.com and ip 10.0.0.5"

@@ -605,6 +605,7 @@ def test_hybrid_summarize_config_loads_and_validates(tmp_path: Path):
             "hybrid_summarize_enabled": True,
             "hybrid_summarize_model": "llama3.1",
             "hybrid_summarize_min_chars": 8000,
+            "hybrid_summarize_fail_closed": False,
         }
     )
     config_path = tmp_path / "config.yaml"
@@ -613,6 +614,7 @@ def test_hybrid_summarize_config_loads_and_validates(tmp_path: Path):
     assert settings.hybrid_summarize_enabled is True
     assert settings.hybrid_summarize_model == "llama3.1"
     assert settings.hybrid_summarize_min_chars == 8000
+    assert settings.hybrid_summarize_fail_closed is False
 
     config["hybrid_summarize_min_chars"] = 100
     config_path.write_text(yaml.safe_dump(config), encoding="utf-8")
@@ -623,6 +625,24 @@ def test_hybrid_summarize_config_loads_and_validates(tmp_path: Path):
     config["hybrid_summarize_model"] = ""
     config_path.write_text(yaml.safe_dump(config), encoding="utf-8")
     with pytest.raises(ConfigurationError, match="hybrid_summarize_model"):
+        load_settings(config_path)
+
+
+def test_indonesian_pii_redaction_config_loads_and_validates(tmp_path: Path):
+    import yaml
+
+    config = default_config(tmp_path)
+    config["project_root"] = str(tmp_path)
+    config["indonesian_pii_redaction_enabled"] = True
+    config_path = tmp_path / "config.yaml"
+    config_path.write_text(yaml.safe_dump(config), encoding="utf-8")
+
+    settings = load_settings(config_path)
+    assert settings.indonesian_pii_redaction_enabled is True
+
+    config["indonesian_pii_redaction_enabled"] = "yes"
+    config_path.write_text(yaml.safe_dump(config), encoding="utf-8")
+    with pytest.raises(ConfigurationError, match="indonesian_pii_redaction_enabled"):
         load_settings(config_path)
 
 

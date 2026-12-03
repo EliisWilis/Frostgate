@@ -135,6 +135,44 @@ async def test_summarizer_replaces_long_prompt(settings, monkeypatch):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("fail_closed", [True, False])
+async def test_failed_local_summary_obeys_configured_failure_policy(
+    settings, monkeypatch, fail_closed
+):
+    from dataclasses import replace
+
+    async def no_summary(*_args, **_kwargs):
+        return None
+
+    monkeypatch.setattr("frostgate.app.summarize_locally", no_summary)
+    monkeypatch.setenv("FROSTGATE_GROQ_API_KEY", "groq-test-key")
+    settings = replace(
+        settings,
+        hybrid_summarize_enabled=True,
+        hybrid_summarize_min_chars=500,
+        hybrid_summarize_fail_closed=fail_closed,
+    )
+    provider = _FakeProvider()
+    app = create_app(settings, http_client=provider)
+    app.state.http_client = provider
+    long_text = "synthetic prompt text " * 100
+
+    response = await _chat(
+        app,
+        {"model": "test", "messages": [{"role": "user", "content": long_text}]},
+    )
+
+    if fail_closed:
+        assert response.status_code == 403
+        assert response.json()["error"]["rules"] == ["hybrid_summarizer_unavailable"]
+        assert provider.calls == []
+    else:
+        assert response.status_code == 200
+        upstream_payload = next(payload for url, payload in provider.calls if url != _OLLAMA_URL)
+        assert long_text in json.dumps(upstream_payload)
+
+
+@pytest.mark.asyncio
 async def test_summarizer_keeps_short_prompt(settings, monkeypatch):
     from dataclasses import replace
 

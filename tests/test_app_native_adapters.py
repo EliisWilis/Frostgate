@@ -102,6 +102,57 @@ async def test_gemini_generate_content_endpoint_translates_through_gateway(setti
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("path", "payload"),
+    [
+        (
+            "/v1/messages",
+            {
+                "model": "claude-test",
+                "max_tokens": 20,
+                "messages": [
+                    {"role": "user", "content": "NIK 3175082301940001; phone +62 812-3456-7890"}
+                ],
+            },
+        ),
+        (
+            "/v1beta/models/gemini-test:generateContent",
+            {
+                "contents": [
+                    {
+                        "role": "user",
+                        "parts": [{"text": "NIK 3175082301940001; phone +62 812-3456-7890"}],
+                    }
+                ]
+            },
+        ),
+    ],
+)
+async def test_translated_native_adapters_apply_indonesian_pii_redaction(
+    settings, monkeypatch, path, payload
+):
+    from dataclasses import replace
+
+    monkeypatch.setenv("FROSTGATE_GROQ_API_KEY", "synthetic-groq-key")
+    settings = replace(
+        settings,
+        indonesian_pii_redaction_enabled=True,
+    )
+    provider = FakeProvider()
+    app = create_app(settings, http_client=provider)
+    app.state.http_client = provider
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        response = await client.post(path, json=payload)
+
+    assert response.status_code == 200
+    forwarded = str(provider.calls[0][1]["json"])
+    assert "3175082301940001" not in forwarded
+    assert "+62 812-3456-7890" not in forwarded
+    assert "__FROSTGATE_SEC_" in forwarded
+
+
+@pytest.mark.asyncio
 async def test_anthropic_messages_endpoint_replays_buffered_sse(settings, monkeypatch):
     monkeypatch.setenv("FROSTGATE_GROQ_API_KEY", "groq-test-key")
     provider = FakeProvider()

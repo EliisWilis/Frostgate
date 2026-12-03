@@ -13,6 +13,9 @@ registry_checks: false
 # Set to null to disable caching; used only when registry_checks is enabled.
 registry_cache_path: /home/your-user/.frostgate/registry-cache.sqlite
 local_scan_enabled: false
+# Optional regex candidates for 16-digit values and Indonesian mobile numbers.
+# This is heuristic, may match unrelated values, and does not validate identity.
+indonesian_pii_redaction_enabled: false
 injection_guard_enabled: true
 # Optional bounded check of buffered output against request-scoped secret values.
 # When enabled, matching plaintext/Base64/hex/percent output is withheld.
@@ -41,11 +44,13 @@ ast_anonymize_identifiers:
   # e.g. "my_api_client": "client_a"
 # Optional local loopback prompt summarization (Ollama at 127.0.0.1:11434).
 # Only the last string user message at or above min_chars is considered.
-# Disabled, short, or failed summarization keeps the original text.
+# Disabled or short prompts are unchanged. Eligible failures block by default;
+# set hybrid_summarize_fail_closed: false only to explicitly allow passthrough.
 # The local Ollama instance receives the prompt text (loopback disclosure).
 hybrid_summarize_enabled: false
 hybrid_summarize_model: llama3.2
 hybrid_summarize_min_chars: 4000
+hybrid_summarize_fail_closed: true
 native_anthropic_enabled: false
 native_gemini_enabled: false
 mcp_enabled: false

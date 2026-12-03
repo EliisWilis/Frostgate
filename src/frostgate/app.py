@@ -511,11 +511,11 @@ def create_app(
     async def maybe_summarize_last_user(clean_payload: dict[str, Any]) -> int:
         """Replace the last string user message with a local loopback summary.
 
-        Opt-in, loopback-only, and bounded: disabled, short, or failed
-        summarization leaves the original text untouched. Returns the number of
-        messages summarized (0 or 1). The local Ollama instance receives the
-        prompt text; that disclosure is documented and is not a privacy
-        guarantee.
+        Opt-in, loopback-only, and bounded. Short prompts are left untouched.
+        If an eligible prompt cannot be summarized, the request is blocked when
+        ``hybrid_summarize_fail_closed`` is enabled; otherwise it is forwarded
+        unchanged. The local Ollama instance receives the prompt text, which is
+        a disclosure and not a privacy guarantee.
         """
         if not settings.hybrid_summarize_enabled:
             return 0
@@ -537,9 +537,22 @@ def create_app(
                     model=settings.hybrid_summarize_model,
                     client=app.state.http_client,
                 )
-                if isinstance(summary, str) and summary and summary != content:
+                if (
+                    isinstance(summary, str)
+                    and summary
+                    and summary != content
+                    and len(summary) <= len(content)
+                ):
                     message["content"] = summary
                     return 1
+                if settings.hybrid_summarize_fail_closed:
+                    raise PolicyBlocked(
+                        ["hybrid_summarizer_unavailable"],
+                        public_message=(
+                            "Local prompt summarization failed; request blocked by "
+                            "the configured fail-closed policy"
+                        ),
+                    )
                 break
         return 0
 
@@ -842,6 +855,15 @@ def create_app(
                         "loopback_only": True,
                         "model": settings.hybrid_summarize_model,
                         "min_chars": settings.hybrid_summarize_min_chars,
+                        "fail_closed": settings.hybrid_summarize_fail_closed,
+                    },
+                    "indonesian_pii_redaction": {
+                        "enabled": settings.indonesian_pii_redaction_enabled,
+                        "candidates": [
+                            "16-digit numeric strings",
+                            "Indonesian mobile-number-shaped strings",
+                        ],
+                        "identity_validation": False,
                     },
                     "quota_radar": {
                         "observability_only": True,
@@ -1047,7 +1069,11 @@ def create_app(
 
             def redact(value: str) -> str:
                 nonlocal redacted_count
-                value, count = redact_text(value, vault)
+                value, count = redact_text(
+                    value,
+                    vault,
+                    include_indonesian_pii=settings.indonesian_pii_redaction_enabled,
+                )
                 redacted_count += count
                 if settings.local_scan_enabled:
                     value, changed = scan_input(value, input_scanners or [])
@@ -1337,7 +1363,11 @@ def create_app(
 
             def redact(value: str) -> str:
                 nonlocal redacted_count
-                value, count = redact_text(value, vault)
+                value, count = redact_text(
+                    value,
+                    vault,
+                    include_indonesian_pii=settings.indonesian_pii_redaction_enabled,
+                )
                 redacted_count += count
                 if settings.local_scan_enabled:
                     value, changed = scan_input(value, input_scanners or [])
@@ -1457,7 +1487,11 @@ def create_app(
 
         def redact_and_scan(value: str) -> str:
             nonlocal redacted_count
-            cleaned, count = redact_text(value, vault)
+            cleaned, count = redact_text(
+                value,
+                vault,
+                include_indonesian_pii=settings.indonesian_pii_redaction_enabled,
+            )
             redacted_count += count
             if settings.local_scan_enabled:
                 cleaned, changed = scan_input(cleaned, input_scanners or [])
@@ -1880,7 +1914,11 @@ def create_app(
 
             def redact(value: str) -> str:
                 nonlocal redacted_count
-                value, count = redact_text(value, vault)
+                value, count = redact_text(
+                    value,
+                    vault,
+                    include_indonesian_pii=settings.indonesian_pii_redaction_enabled,
+                )
                 redacted_count += count
                 if settings.local_scan_enabled:
                     value, changed = scan_input(value, input_scanners or [])

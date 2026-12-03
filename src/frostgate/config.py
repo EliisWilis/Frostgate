@@ -68,6 +68,7 @@ class Settings:
     native_gemini_enabled: bool = False
     mcp_enabled: bool = False
     a2a_enabled: bool = False
+    indonesian_pii_redaction_enabled: bool = False
     agentic_enabled: bool = False
     agentic_max_steps: int = 6
     agentic_max_file_bytes: int = 200_000
@@ -84,6 +85,7 @@ class Settings:
     hybrid_summarize_enabled: bool = False
     hybrid_summarize_model: str = "llama3.2"
     hybrid_summarize_min_chars: int = 4000
+    hybrid_summarize_fail_closed: bool = True
     ast_anonymize_enabled: bool = False
     ast_anonymize_identifiers: tuple[tuple[str, str], ...] = ()
 
@@ -101,6 +103,7 @@ def default_config(home: Path | None = None) -> dict[str, Any]:
         "key_source": "env",
         "registry_checks": False,
         "local_scan_enabled": False,
+        "indonesian_pii_redaction_enabled": False,
         "native_anthropic_enabled": False,
         "native_gemini_enabled": False,
         "mcp_enabled": False,
@@ -118,6 +121,7 @@ def default_config(home: Path | None = None) -> dict[str, Any]:
         "hybrid_summarize_enabled": False,
         "hybrid_summarize_model": "llama3.2",
         "hybrid_summarize_min_chars": 4000,
+        "hybrid_summarize_fail_closed": True,
         "ast_anonymize_enabled": False,
         "ast_anonymize_identifiers": {},
         "custom_providers": [],
@@ -336,6 +340,7 @@ def load_settings(config_path: str | os.PathLike[str] | None = None) -> Settings
         "require_local_auth",
         "registry_checks",
         "local_scan_enabled",
+        "indonesian_pii_redaction_enabled",
         "native_anthropic_enabled",
         "native_gemini_enabled",
         "mcp_enabled",
@@ -348,6 +353,7 @@ def load_settings(config_path: str | os.PathLike[str] | None = None) -> Settings
         "honey_token_enabled",
         "ast_anonymize_enabled",
         "hybrid_summarize_enabled",
+        "hybrid_summarize_fail_closed",
     ):
         if type(merged[key]) is not bool:
             raise ConfigurationError(f"{key} must be true or false")
@@ -432,6 +438,7 @@ def load_settings(config_path: str | os.PathLike[str] | None = None) -> Settings
         key_source=merged["key_source"],
         registry_checks=merged["registry_checks"],
         local_scan_enabled=merged["local_scan_enabled"],
+        indonesian_pii_redaction_enabled=merged["indonesian_pii_redaction_enabled"],
         custom_provider_urls=tuple(custom.items()),
         custom_models_urls=tuple(custom_models.items()),
         custom_responses_urls=tuple(custom_responses.items()),
@@ -461,6 +468,7 @@ def load_settings(config_path: str | os.PathLike[str] | None = None) -> Settings
         hybrid_summarize_enabled=merged["hybrid_summarize_enabled"],
         hybrid_summarize_model=merged["hybrid_summarize_model"].strip(),
         hybrid_summarize_min_chars=merged["hybrid_summarize_min_chars"],
+        hybrid_summarize_fail_closed=merged["hybrid_summarize_fail_closed"],
     )
 
 

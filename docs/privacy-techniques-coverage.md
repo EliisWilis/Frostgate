@@ -1,0 +1,105 @@
+# Tinjauan cakupan 15 teknik privasi Frostgate
+
+Tinjauan ini memetakan seluruh 15 teknik dari daftar yang diunggah ke kode Frostgate, bukan menyatakan semuanya sudah tersedia. Perubahan lokal yang sudah dibuat pada cabang ini menambahkan deteksi kandidat NIK/nomor ponsel Indonesia secara opt-in pada jalur request yang didukung, serta kebijakan fail-closed untuk ringkasan lokal ketika prompt melewati ambang dan ringkasan gagal. Status akhir tetap bergantung pada hasil tes repository yang dijalankan setelah perubahan.
+
+## Pembersihan dan penyamaran data
+
+### 1. NER dan redaksi regex
+
+**Status: parsial; deteksi NER belum ditambahkan.** Redaktor lokal yang sudah ada memakai pola rahasia dan heuristik entropi. Perubahan ini menambah pola opt-in untuk rentang 16 digit dan bentuk nomor ponsel Indonesia. Pola itu berjalan sebelum request dikirim melalui Chat, Responses, Anthropic/Gemini native, dan adapter yang diterjemahkan.
+
+Pola angka hanya mengidentifikasi bentuk kandidat. Pola 16 digit bukan pemeriksaan checksum atau validasi NIK, dan pola telepon tidak memastikan nomor itu aktif atau milik seseorang. Nama, alamat, rekening, dan entitas bahasa alami lain tidak otomatis terdeteksi. Presidio merupakan contoh toolkit PII/NLP yang dapat menjadi prasyarat untuk evaluasi NER di kemudian hari, tetapi tidak dipasang atau dipanggil oleh perubahan ini. [1]
+
+### 2. Tokenisasi reversibel dan pseudonimisasi
+
+**Status: parsial dan aktif untuk pola yang terdeteksi.** `SessionVault` mengganti nilai terdeteksi dengan placeholder berurutan yang hanya berlaku untuk request tersebut; placeholder yang sama dapat dipulihkan setelah inspeksi keluaran. Tes sintetis memeriksa round-trip.
+
+Ini adalah pseudonimisasi, bukan anonimisasi. Kunci pemetaan tetap berada di memori proses selama request dan `clear()` hanya menghapus referensi Python. Hal ini tidak menjamin penghapusan fisik memori, RAM-only, perlindungan dari swap, atau perlindungan terhadap dump proses. Teknik ini juga tidak dapat memulihkan nilai jika model mengubah atau menghilangkan placeholder.
+
+### 3. k-anonymity dan generalisasi
+
+**Status: belum diterapkan.** Frostgate tidak menggeneralisasi tanggal lahir, gaji, atau atribut lain pada prompt bebas, dan tidak menghitung ukuran cohort. Klaim k-anonymity hanya layak untuk dataset terstruktur setelah quasi-identifier, populasi pembanding, batas rilis, dan nilai k ditentukan serta diuji. Generalisasi pada teks bebas tidak otomatis memberi jaminan k-anonymity. Panduan NIST tentang de-identifikasi menekankan perlunya menilai risiko re-identifikasi dan utilitas, bukan hanya mengubah format nilai. [2]
+
+### 4. Differential Privacy untuk teks
+
+**Status: tidak diterapkan; penggantian sinonim atau penambahan noise embedding tidak disebut DP.** Implementasi ini tidak menetapkan unit privasi, relasi adjacency, mekanisme acak yang terukur, parameter epsilon/delta, atau pencatatan komposisi. Mengubah kata menjadi sinonim atau mengganggu vektor tanpa mekanisme dan analisis formal bukan bukti Differential Privacy. Standar evaluasi DP perlu diterapkan pada mekanisme serta seluruh rangkaian rilis, bukan disimpulkan dari adanya noise. [3]
+
+## Teknik khusus kode program
+
+### 5. Pemindaian secret berbasis regex dan entropi
+
+**Status: parsial dan aktif.** Pemindaian lokal mencakup sejumlah pola kredensial dan kandidat berentropi tinggi sebelum penerusan. Pola PII Indonesia yang baru tetap opt-in. Unit dan integrasi memakai nilai sintetis serta provider tiruan; tidak ada prompt atau secret yang dikirim ke provider nyata atau scanner eksternal.
+
+Pemindaian heuristik dapat melewatkan format yang belum dikenal dan menghasilkan false positive. Ini bukan cakupan setara Gitleaks/TruffleHog untuk seluruh riwayat Git, file, atau indeks repository, dan belum menulis pengganti `os.getenv(...)` ke dalam kode.
+
+### 6. Obfuscation AST dan penggantian identifier
+
+**Status: parsial dan opt-in.** Transformasi blok kode berpagar sudah terhubung ke jalur Chat dan adapter yang diterjemahkan. Parser/grammar bersifat opsional; ketika tidak tersedia, teks tetap tidak berubah. Transformasi bukan jaminan bahwa program tetap berperilaku sama. Nama publik, atribut, refleksi, string, macro, dan kontrak lintas modul dapat membuat penggantian identifier mengubah semantik. Komentar tidak dihapus oleh implementasi ini. Dokumentasi Python sendiri membedakan AST abstrak dari sumber teks asli; dukungan parser tidak membuktikan kesetaraan program. [4]
+
+Demo offline menggunakan secret sintetis dan tidak menghubungi provider. Pada lingkungan pemeriksaan ini parser Tree-sitter opsional tidak tersedia, sehingga langkah penggantian AST dilewati. Fitur tidak boleh dipasarkan sebagai transformasi 100% syntax- atau behavior-preserving.
+
+### 7. Program slicing dan isolasi konteks
+
+**Status: belum diterapkan.** Tidak ada analisis dependensi semantik yang memilih irisan fungsi minimum atau menyusun mock data secara otomatis. Tool baca/cari repository yang sudah ada bukan program slicing. Memotong fungsi tanpa mempertimbangkan global state, import, tipe, closure, konfigurasi, dan efek samping dapat menghasilkan konteks yang salah. Teknik ini menunggu antarmuka file/fungsi bertipe dan pengujian terhadap dependensi aktual.
+
+## Kriptografi dan data sintetis
+
+### 8. Format-Preserving Encryption FF1/FF3-1
+
+**Status: belum diterapkan.** Tidak ada FPE, pengelolaan kunci FPE, atau validasi domain format dalam proxy. NIST SP 800-38G Revision 1 yang dirujuk masih berstatus draft publik kedua. Draft ini menghapus FF3 dari spesifikasi revisi dan mengubah persyaratan FF1, jadi rancangan perlu menetapkan algoritma dan versi spesifik, jenis field, alfabet/domain, panjang, kebijakan kunci, serta batas pemakaian. Jangan gunakan penggantian angka biasa sebagai pengganti enkripsi format-preserving. [5]
+
+### 9. Pembuatan data sintetis
+
+**Status: generator belum diterapkan; fixture tes sintetis digunakan.** Nilai contoh dalam tes dibuat untuk pengujian lokal, bukan disintesis dari dataset pengguna. Frostgate tidak membangun model distribusi, mengukur kemiripan statistik, atau memberi jaminan privasi pada tabel sintetis. Data yang tampak palsu masih dapat membocorkan ciri data sumber jika proses generasinya tidak dievaluasi. NIST menyarankan evaluasi de-identifikasi terhadap risiko dan utilitas untuk konteks rilis yang relevan. [2]
+
+### 10. Homomorphic Encryption dan SMPC
+
+**Status: belum diterapkan.** Gateway tidak melakukan inferensi atau komputasi atas ciphertext dengan HE/SMPC. Ini bukan lapisan redaksi teks yang dapat ditambahkan hanya dengan mengenkripsi prompt: perlu protokol/model yang kompatibel, pembagian kunci, operasi yang didukung, komposisi hasil, serta pengukuran biaya dan latensi. Library seperti Microsoft SEAL adalah pustaka komputasi homomorfik, bukan adapter transparan untuk API chat umum. [6]
+
+## Arsitektur pemrosesan
+
+### 11. Proxy privasi hybrid lokal-cloud
+
+**Status: parsial; summarizer lokal terhubung pada sebagian jalur.** Saat diaktifkan, ringkasan loopback Ollama dipanggil untuk pesan user terakhir yang melewati ambang karakter pada Chat dan adapter yang diterjemahkan. Local Ollama menerima teks masukan yang sudah melewati redaksi Frostgate. Responses dan jalur Anthropic/Gemini native langsung belum menggunakan summarizer ini.
+
+Perubahan ini menetapkan `hybrid_summarize_fail_closed: true` secara default. Jika teks memenuhi ambang tetapi Ollama gagal, mengembalikan ringkasan kosong/sama, atau mengembalikan teks yang lebih panjang, request diblokir sebelum provider dipanggil. Mengubah opsi ke `false` secara eksplisit mengizinkan teks asli diteruskan. Prompt pendek tetap diteruskan tanpa ringkasan. Ringkasan lokal dapat menghilangkan batasan penting atau mengubah makna, dan loopback bukan jaminan privasi terhadap proses lokal lain. [7]
+
+### 12. Split inference dan perturbasi vektor
+
+**Status: belum diterapkan.** Frostgate tidak membagi lapisan model antara perangkat dan provider, dan tidak mengirim embedding yang diberi noise. Noise pada vektor tanpa definisi sensitivitas, adjacency, mekanisme, parameter privasi, dan pengujian komposisi tidak memberi jaminan DP. Implementasi memerlukan model dengan antarmuka split-inference yang disepakati serta evaluasi risiko rekonstruksi dan utilitas; itu berbeda dari menambahkan noise acak ke embedding arbitrer. [3]
+
+### 13. Dekomposisi prompt dan pembagian tugas multi-API
+
+**Status: belum ada orkestrasi multi-provider.** Kode memiliki helper perencanaan terbatas, tetapi tidak mengirim bagian prompt ke provider terpisah lalu menggabungkan jawaban. Pemotongan pesan berdasarkan panjang atau batas paragraf tidak menjamin bahwa satu provider kehilangan gambaran sistem; konteks silang dapat mengungkapkannya. Implementasi perlu dekomposisi semantik eksplisit, persetujuan tujuan/provider, kontrak data minimum, penanganan kegagalan, dan pemeriksaan lokal atas hasil gabungan. Klaim “tidak ada provider yang mengetahui gambaran utuh” belum didukung.
+
+### 14. Local RAG dengan penyaringan chunk
+
+**Status: belum diterapkan sebagai RAG lokal.** Tool project read/search yang tersedia bukan indeks embedding RAG dan tidak memiliki pipeline chunk retrieval khusus. Tidak ada vector store, kebijakan metadata per chunk, atau peredaksi sebelum pengiriman chunk. Jika RAG ditambahkan, filter akses, sumber dokumen tidak tepercaya, prompt injection dalam retrieval, dan kebocoran antar-tenant harus ditangani sebagai bagian desain; panduan OWASP RAG menguraikan ancaman pada retrieval dan output. [8]
+
+### 15. Confidential Computing dan TEE
+
+**Status: belum diterapkan.** Frostgate tidak mengendalikan perangkat keras provider, konfigurasi enclave, attestation, atau kunci workload. Localhost, TLS, klaim provider, maupun opsi zero-data-retention tidak membuktikan bahwa RAM/VRAM proses cloud terlindungi dari seluruh pihak. TEE memerlukan dukungan perangkat keras dan layanan, konfigurasi workload, verifikasi attestation, serta threat model yang menyatakan batas perlindungannya. Intel TDX adalah teknologi platform tertentu, bukan fitur yang dapat dijanjikan oleh proxy ini tanpa deployment yang memverifikasinya. [9]
+
+## Perubahan yang dapat diuji dan keputusan batas
+
+Perubahan kode dalam pekerjaan ini menambahkan dua pengaturan validasi ketat: `indonesian_pii_redaction_enabled` nonaktif secara default, dan `hybrid_summarize_fail_closed` aktif secara default. Kandidat angka Indonesia diteruskan ke redaktor umum sehingga placeholder dan pemulihan tetap request-scoped. Redaksi kandidat dihubungkan ke Chat, Responses, adapter Chat yang diterjemahkan, serta jalur native.
+
+Tes baru memakai NIK/nomor ponsel sintetis dan provider tiruan. Uji ringkasan memalsukan respons lokal dan memverifikasi bahwa mode strict tidak menghubungi provider eksternal, sementara mode passthrough hanya terjadi bila pengaturan fail-open dinonaktifkan secara eksplisit. Hasil aktual seluruh suite, lint, type-check, demo offline, dan pemeriksaan diff dicatat saat validasi akhir.
+
+Yang ditunda bukan dianggap selesai: NER produksi, k-anonymity, DP-Text formal, program slicing, FPE, generator data sintetis, HE/SMPC, split inference, orkestrasi multi-provider, local RAG, dan TEE. Masing-masing memerlukan desain, dependensi, atau infrastruktur yang berbeda dan tidak dapat diberi jaminan hanya dengan menambahkan nama opsi konfigurasi.
+
+## Validasi
+
+Perintah `PYTHONPATH=src pytest -q` menyelesaikan **339 tes**. `ruff check src tests`, `ruff format --check src tests`, `mypy src`, `python -m compileall -q src tests`, dan `git diff --check` juga lulus. Demo `examples/privacy_pipeline_demo.py` berjalan secara lokal dengan secret sintetis: placeholder dipulihkan melalui vault request tersebut, sedangkan penggantian AST dilewati karena parser/grammar opsional tidak tersedia. Tes dan demo ini tidak mengirim prompt atau secret ke provider hidup maupun scanner eksternal.
+
+## Referensi
+
+[1]: https://github.com/data-privacy-stack/presidio "Presidio PII detection and anonymization repository"
+[2]: https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-188.pdf "NIST SP 800-188 De-Identifying Government Datasets"
+[3]: https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-226.pdf "NIST SP 800-226 Guidelines for Evaluating Differential Privacy Guarantees"
+[4]: https://docs.python.org/3/library/ast.html "Python AST documentation"
+[5]: https://csrc.nist.gov/pubs/sp/800/38/g/r1/2pd "NIST SP 800-38G Revision 1 Second Public Draft"
+[6]: https://github.com/microsoft/SEAL "Microsoft SEAL homomorphic encryption library"
+[7]: https://github.com/ollama/ollama/blob/main/docs/api.md "Ollama API documentation"
+[8]: https://cheatsheetseries.owasp.org/cheatsheets/RAG_Security_Cheat_Sheet.html "OWASP RAG Security Cheat Sheet"
+[9]: https://www.intel.com/content/www/us/en/developer/tools/trust-domain-extensions/overview.html "Intel Trust Domain Extensions overview"
