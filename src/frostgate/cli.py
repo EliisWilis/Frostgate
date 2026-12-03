@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import getpass
 import ipaddress
+import json
 import os
 import secrets
 import sys
@@ -34,6 +35,7 @@ from frostgate.snapshot import (
     list_snapshots,
     rollback_snapshot,
 )
+from frostgate.synthetic_data import MAX_SCHEMA_BYTES, SyntheticDataError, generate_records
 
 app = typer.Typer(
     add_completion=False,
@@ -761,6 +763,32 @@ def honey_token_keygen(
     )
 
 
+@app.command("synthetic-data")
+def synthetic_data_command(
+    schema: Path = typer.Option(..., "--schema", help="Path to a bounded JSON object schema"),
+    count: int = typer.Option(10, min=1, max=1000, help="Number of JSONL records to generate"),
+    seed: int | None = typer.Option(None, "--seed", help="Optional reproducibility seed"),
+) -> None:
+    """Generate local JSONL fixtures from a small explicit schema; no source data is read."""
+    path = schema.expanduser()
+    try:
+        if path.is_symlink() or not path.is_file():
+            raise SyntheticDataError("schema path must be a regular, non-symlink file")
+        if path.stat().st_size > MAX_SCHEMA_BYTES:
+            raise SyntheticDataError("schema file exceeds the local size limit")
+        parsed_schema = json.loads(path.read_text(encoding="utf-8"))
+        records = generate_records(parsed_schema, count=count, seed=seed)
+    except SyntheticDataError as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(2)
+    except (OSError, UnicodeError, json.JSONDecodeError):
+        typer.echo("Schema file could not be read or parsed.", err=True)
+        raise typer.Exit(2)
+
+    for record in records:
+        typer.echo(json.dumps(record, ensure_ascii=False, allow_nan=False, sort_keys=True))
+
+
 def main() -> None:
     args = sys.argv[1:]
     wants_help = not args or "--help" in args or "-h" in args
@@ -800,13 +828,14 @@ def main() -> None:
                             "Use an OpenAI Chat Completions-compatible HTTPS endpoint; the /models URL is derived when omitted."
                         )
                 return
-        if command in {"init", "start", "mcp", "audit", "doctor"}:
+        if command in {"init", "start", "mcp", "audit", "doctor", "synthetic-data"}:
             usage = {
                 "init": "Usage: frostgate init [--project-root PATH] [--provider NAME] [--force]",
                 "start": "Usage: frostgate start [--host LOOPBACK_IP] [--port PORT] [--config PATH]",
                 "mcp": "Usage: frostgate mcp [--config PATH]",
                 "audit": "Usage: frostgate audit [--limit 1..500] [--config PATH]",
                 "doctor": "Usage: frostgate doctor [--config PATH]",
+                "synthetic-data": "Usage: frostgate synthetic-data --schema PATH [--count 1..1000] [--seed INTEGER]",
             }[command]
             typer.echo(usage)
             return
@@ -824,6 +853,7 @@ def main() -> None:
         typer.echo("  snapshot    Create, list, or roll back workspace snapshots")
         typer.echo("  provenance  Manage output-provenance signing keys")
         typer.echo("  honey-token Manage synthetic honey-token canary keys")
+        typer.echo("  synthetic-data Generate local JSONL fixtures from an explicit schema")
         typer.echo("")
         typer.echo("Run frostgate COMMAND --help for command usage.")
         return

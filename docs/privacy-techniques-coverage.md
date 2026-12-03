@@ -1,6 +1,6 @@
 # Tinjauan cakupan 15 teknik privasi Frostgate
 
-Tinjauan ini memetakan seluruh 15 teknik dari daftar yang diunggah ke kode Frostgate, bukan menyatakan semuanya sudah tersedia. Perubahan lokal yang sudah dibuat pada cabang ini menambahkan deteksi kandidat NIK/nomor ponsel Indonesia secara opt-in pada jalur request yang didukung, serta kebijakan fail-closed untuk ringkasan lokal ketika prompt melewati ambang dan ringkasan gagal. Status akhir tetap bergantung pada hasil tes repository yang dijalankan setelah perubahan.
+Tinjauan ini memetakan seluruh 15 teknik dari daftar yang diunggah ke kode Frostgate, bukan menyatakan semuanya sudah tersedia. Perubahan sebelumnya menambahkan deteksi kandidat NIK/nomor ponsel Indonesia secara opt-in dan kebijakan fail-closed untuk summarizer lokal. Perubahan terbaru menambahkan generator fixture lokal berbasis skema sederhana; hasil validasi terbaru dirangkum di bagian akhir.
 
 ## Pembersihan dan penyamaran data
 
@@ -50,7 +50,9 @@ Demo offline menggunakan secret sintetis dan tidak menghubungi provider. Pada li
 
 ### 9. Pembuatan data sintetis
 
-**Status: generator belum diterapkan; fixture tes sintetis digunakan.** Nilai contoh dalam tes dibuat untuk pengujian lokal, bukan disintesis dari dataset pengguna. Frostgate tidak membangun model distribusi, mengukur kemiripan statistik, atau memberi jaminan privasi pada tabel sintetis. Data yang tampak palsu masih dapat membocorkan ciri data sumber jika proses generasinya tidak dievaluasi. NIST menyarankan evaluasi de-identifikasi terhadap risiko dan utilitas untuk konteks rilis yang relevan. [2]
+**Status: parsial; generator fixture lokal berbasis skema eksplisit tersedia.** Perintah `frostgate synthetic-data` menerima skema JSON kecil dan menghasilkan JSONL tanpa membaca contoh atau dataset sumber. Cakupan hanya mencakup object dengan properti string, integer, number, dan boolean; angka harus dibatasi rentang atau enum, string mendukung rentang panjang atau enum, jumlah record dibatasi, dan seed opsional membuat hasil berulang. Seed tersebut bukan sumber keacakan kriptografis.
+
+Generator ini bukan sistem statistik, bukan de-identifikasi, dan tidak memberi jaminan anonimitas atau Differential Privacy. Generator tidak menilai utilitas atau kemiripan distribusi. Enum dan konstanta dalam skema disalin ke hasil, jadi jangan masukkan nilai asli/sensitif ke skema. Pembuatan data sintetis untuk distribusi kompleks maupun dari data nyata tetap belum diterapkan. NIST menyarankan evaluasi risiko dan utilitas untuk konteks rilis yang relevan. [2]
 
 ### 10. Homomorphic Encryption dan SMPC
 
@@ -82,15 +84,15 @@ Perubahan ini menetapkan `hybrid_summarize_fail_closed: true` secara default. Ji
 
 ## Perubahan yang dapat diuji dan keputusan batas
 
-Perubahan kode dalam pekerjaan ini menambahkan dua pengaturan validasi ketat: `indonesian_pii_redaction_enabled` nonaktif secara default, dan `hybrid_summarize_fail_closed` aktif secara default. Kandidat angka Indonesia diteruskan ke redaktor umum sehingga placeholder dan pemulihan tetap request-scoped. Redaksi kandidat dihubungkan ke Chat, Responses, adapter Chat yang diterjemahkan, serta jalur native.
+Perubahan sebelumnya menambahkan dua pengaturan validasi ketat: `indonesian_pii_redaction_enabled` nonaktif secara default, dan `hybrid_summarize_fail_closed` aktif secara default. Pekerjaan ini menambahkan `frostgate synthetic-data`, utilitas lokal satu-kali yang hanya memproses skema eksplisit dan menulis JSONL ke stdout. Kandidat angka Indonesia diteruskan ke redaktor umum sehingga placeholder dan pemulihan tetap request-scoped. Redaksi kandidat dihubungkan ke Chat, Responses, adapter Chat yang diterjemahkan, serta jalur native.
 
 Tes baru memakai NIK/nomor ponsel sintetis dan provider tiruan. Uji ringkasan memalsukan respons lokal dan memverifikasi bahwa mode strict tidak menghubungi provider eksternal, sementara mode passthrough hanya terjadi bila pengaturan fail-open dinonaktifkan secara eksplisit. Hasil aktual seluruh suite, lint, type-check, demo offline, dan pemeriksaan diff dicatat saat validasi akhir.
 
-Yang ditunda bukan dianggap selesai: NER produksi, k-anonymity, DP-Text formal, program slicing, FPE, generator data sintetis, HE/SMPC, split inference, orkestrasi multi-provider, local RAG, dan TEE. Masing-masing memerlukan desain, dependensi, atau infrastruktur yang berbeda dan tidak dapat diberi jaminan hanya dengan menambahkan nama opsi konfigurasi.
+Yang ditunda bukan dianggap selesai: NER produksi, k-anonymity, DP-Text formal, program slicing, FPE, generator data sintetis berbasis distribusi kompleks atau data sumber, HE/SMPC, split inference, orkestrasi multi-provider, local RAG, dan TEE. Masing-masing memerlukan desain, dependensi, atau infrastruktur berbeda dan tidak dapat diberi jaminan hanya dengan menambahkan nama opsi konfigurasi.
 
 ## Validasi
 
-Perintah `PYTHONPATH=src pytest -q` menyelesaikan **339 tes**. `ruff check src tests`, `ruff format --check src tests`, `mypy src`, `python -m compileall -q src tests`, dan `git diff --check` juga lulus. Demo `examples/privacy_pipeline_demo.py` berjalan secara lokal dengan secret sintetis: placeholder dipulihkan melalui vault request tersebut, sedangkan penggantian AST dilewati karena parser/grammar opsional tidak tersedia. Tes dan demo ini tidak mengirim prompt atau secret ke provider hidup maupun scanner eksternal.
+Perintah `PYTHONPATH=src pytest -q` menyelesaikan **358 tes** setelah penambahan generator dan tes CLI. `ruff check src tests`, `ruff format --check src tests`, `mypy src`, dan `python -m compileall -q src tests` juga lulus pada revisi ini; pemeriksaan `git diff --check` dijalankan saat finalisasi perubahan. Perintah `frostgate synthetic-data --schema examples/synthetic-data-schema.json --count 3 --seed 42` menghasilkan tiga baris JSONL lokal yang dapat diparse. Demo `examples/privacy_pipeline_demo.py` tetap berjalan lokal dengan secret sintetis; penggantian AST dilewati karena parser/grammar opsional tidak tersedia. Tidak ada tes atau demo yang mengirim prompt/secret ke provider hidup maupun scanner eksternal.
 
 ## Referensi
 

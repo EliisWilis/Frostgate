@@ -26,6 +26,7 @@ Frostgate is an early-stage local gateway for AI coding agents, designed to help
 - Apply configurable, bounded request/response checks and metadata-only local audit events; these controls are heuristics, not a sandbox.
 - Optionally enable Anthropic Messages and Gemini GenerateContent adapters; both are disabled by default and cover only a mapped subset.
 - Use the optional interactive, plain-text TypeScript/Node terminal client for chat, read-only agent calls, model discovery, and delegating supported Python commands.
+- Generate bounded local JSONL test fixtures from an explicit schema with `frostgate synthetic-data`; it reads no source dataset and is not an anonymizer or Differential Privacy mechanism.
 
 The repository includes a real offline demonstration rather than a hosted AI playground: it uses synthetic provider responses to exercise authentication, model listing, and chat completion without a real key or external network call.
 
@@ -498,6 +499,7 @@ The Python CLI is `frostgate`. The TypeScript/Node front end is `frostgate-node`
 | `frostgate provider list [--config PATH]` | List built-in and registered provider names without credential data. |
 | `frostgate provider use NAME [--model MODEL] [--config PATH]` | Select one built-in or registered provider explicitly. |
 | `frostgate provider add NAME --url URL [--models-url URL] [--responses-url URL] [--model MODEL] [--keyring]` | Register a trusted HTTPS OpenAI-compatible provider and optional model-catalog URL; API keys are never command-line arguments. |
+| `frostgate synthetic-data --schema PATH [--count 1..1000] [--seed INTEGER]` | Generate local JSONL fixtures from a small explicit schema; no sample dataset or provider is read or contacted. |
 | `frostgate audit [--limit 1..500] [--config PATH]` | Display recent metadata-only audit records; default limit is 50. |
 | `frostgate config list [--config PATH]` | Print effective policy settings as YAML without provider credentials. |
 | `frostgate config get KEY [--config PATH]` | Print one effective setting. |
@@ -509,6 +511,14 @@ The Python CLI is `frostgate`. The TypeScript/Node front end is `frostgate-node`
 | `frostgate-node models [--port N]` | Query and print models exposed by local `/v1/models` on supported Unix-like systems; Windows token ACL validation is not yet supported by this command. |
 | `frostgate-node capabilities [--port N]` | Print the local capability document. |
 | `frostgate-node init|start|audit|provider|doctor|mcp|git|snapshot|provenance|honey-token|config ...` | Delegate to the Python CLI with the same arguments. |
+
+Example, using only a schema of synthetic categories and bounded values:
+
+```sh
+frostgate synthetic-data --schema examples/synthetic-data-schema.json --count 5 --seed 42 > fixtures.jsonl
+```
+
+The command supports scalar strings (length bounds or enum), integers and numbers (finite minimum/maximum bounds or enum), and booleans. Nested objects/arrays and other JSON Schema keywords are rejected rather than silently ignored. Do not put real values in schema enums: the generator copies enum values into its output. The optional seed is only for reproducibility, not cryptographic randomness. This produces test fixtures only; it does not model a dataset's distribution, establish anonymity, or provide differential privacy.
 
 For help on an individual command, run `frostgate COMMAND --help`, for example `frostgate provider add --help`. The Python executable is required for delegated commands from the Node client.
 

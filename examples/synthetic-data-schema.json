@@ -1,0 +1,24 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "age": {
+      "type": "integer",
+      "minimum": 18,
+      "maximum": 90
+    },
+    "plan": {
+      "type": "string",
+      "enum": ["basic", "standard", "premium"]
+    },
+    "active": {
+      "type": "boolean"
+    },
+    "sample_id": {
+      "type": "string",
+      "minLength": 12,
+      "maxLength": 24
+    }
+  },
+  "required": ["age", "plan", "active", "sample_id"]
+}
