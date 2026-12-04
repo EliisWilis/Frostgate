@@ -13,6 +13,7 @@ import math
 from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from datetime import date
 from typing import Any, TypeAlias
 
 JSONScalar: TypeAlias = str | int | float | bool | None
@@ -25,6 +26,7 @@ MAX_FIELD_NAME_LENGTH = 128
 MAX_STRING_VALUE_LENGTH = 4_096
 MAX_INTEGER_ABS = 2**63 - 1
 MAX_BUCKET_WIDTH = 1_000_000_000
+MAX_DATE_BUCKET_WIDTH_YEARS = 1_000
 MAX_CATEGORY_MAP_ENTRIES = 4_096
 MAX_POLICY_BYTES = 64 * 1024
 MAX_JSONL_BYTES = 16 * 1024 * 1024
@@ -130,6 +132,13 @@ def _parse_generalization(raw: object, field: str) -> _Generalization:
         if type(length) is not int or not 1 <= length <= MAX_FIELD_NAME_LENGTH:
             raise KAnonymityError(f"string prefix for {field} has an invalid length")
         return _Generalization(kind=kind, prefix_length=length)
+
+    if kind == "date_bucket":
+        _check_keys(rule, frozenset({"type", "width_years"}), f"generalization for {field}")
+        width_years = rule.get("width_years")
+        if type(width_years) is not int or not 1 <= width_years <= MAX_DATE_BUCKET_WIDTH_YEARS:
+            raise KAnonymityError(f"date bucket for {field} has an invalid width_years")
+        return _Generalization(kind=kind, width=width_years)
 
     if kind == "category_map":
         _check_keys(rule, frozenset({"type", "values"}), f"generalization for {field}")
@@ -283,6 +292,20 @@ def _apply_generalization(value: JSONScalar, rule: _Generalization, field: str) 
         lower = rule.origin + ((value - rule.origin) // rule.width) * rule.width
         upper = lower + rule.width - 1
         return f"[{lower},{upper}]"
+    if rule.kind == "date_bucket":
+        if type(value) is not str or len(value) != 10 or value[4] != "-" or value[7] != "-":
+            raise KAnonymityError(f"date bucket for {field} requires YYYY-MM-DD strings")
+        try:
+            parsed_date = date.fromisoformat(value)
+        except ValueError:
+            raise KAnonymityError(
+                f"date bucket for {field} requires valid ISO calendar dates"
+            ) from None
+        lower_unclamped = (parsed_date.year // rule.width) * rule.width
+        upper_unclamped = lower_unclamped + rule.width - 1
+        lower = max(1, lower_unclamped)
+        upper = min(9999, upper_unclamped)
+        return f"[{lower:04d},{upper:04d}]"
     if rule.kind == "string_prefix":
         if type(value) is not str:
             raise KAnonymityError(f"string prefix for {field} requires string values")
@@ -352,6 +375,12 @@ def anonymize_records(records: object, policy: object) -> KAnonymityResult:
     source_rows = _validate_records(records, parsed_policy)
     rows = [{field: row[field] for field in parsed_policy.output_fields} for row in source_rows]
     levels_used = {field: 0 for field in parsed_policy.quasi_identifiers}
+    for field in parsed_policy.quasi_identifiers:
+        levels = parsed_policy.generalizations[field]
+        if levels[0].kind == "date_bucket":
+            for row in rows:
+                row[field] = _apply_generalization(row[field], levels[0], field)
+            levels_used[field] = 1
 
     while True:
         counts = _class_counts(rows, parsed_policy.quasi_identifiers)

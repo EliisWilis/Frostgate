@@ -1,6 +1,6 @@
-{"person_id":"synthetic-001","age":21,"district":"North","segment":"alpha"}
-{"person_id":"synthetic-002","age":22,"district":"North","segment":"beta"}
-{"person_id":"synthetic-003","age":23,"district":"North","segment":"alpha"}
-{"person_id":"synthetic-004","age":41,"district":"South","segment":"beta"}
-{"person_id":"synthetic-005","age":42,"district":"South","segment":"alpha"}
-{"person_id":"synthetic-006","age":61,"district":"East","segment":"beta"}
+{"person_id":"synthetic-001","age":21,"birth_date":"2005-04-10","district":"North","segment":"alpha"}
+{"person_id":"synthetic-002","age":22,"birth_date":"2004-06-07","district":"North","segment":"beta"}
+{"person_id":"synthetic-003","age":23,"birth_date":"2003-12-25","district":"North","segment":"alpha"}
+{"person_id":"synthetic-004","age":41,"birth_date":"1985-04-04","district":"South","segment":"beta"}
+{"person_id":"synthetic-005","age":42,"birth_date":"1984-07-09","district":"South","segment":"alpha"}
+{"person_id":"synthetic-006","age":61,"birth_date":"1965-11-13","district":"East","segment":"beta"}

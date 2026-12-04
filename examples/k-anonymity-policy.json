@@ -1,13 +1,19 @@
 {
   "k": 3,
   "direct_identifiers": ["person_id"],
-  "output_fields": ["age", "district", "segment"],
+  "output_fields": ["age", "birth_date", "district", "segment"],
   "quasi_identifiers": {
     "age": [
       {
         "type": "integer_bucket",
         "width": 10,
         "origin": 0
+      }
+    ],
+    "birth_date": [
+      {
+        "type": "date_bucket",
+        "width_years": 10
       }
     ],
     "district": [

@@ -7,20 +7,57 @@ import pytest
 from frostgate.k_anonymity import KAnonymityError, anonymize_records
 
 ROWS = [
-    {"person_id": "synthetic-001", "age": 21, "district": "North", "segment": "alpha"},
-    {"person_id": "synthetic-002", "age": 22, "district": "North", "segment": "beta"},
-    {"person_id": "synthetic-003", "age": 23, "district": "North", "segment": "alpha"},
-    {"person_id": "synthetic-004", "age": 41, "district": "South", "segment": "beta"},
-    {"person_id": "synthetic-005", "age": 42, "district": "South", "segment": "alpha"},
-    {"person_id": "synthetic-006", "age": 61, "district": "East", "segment": "beta"},
+    {
+        "person_id": "synthetic-001",
+        "age": 21,
+        "birth_date": "2005-04-10",
+        "district": "North",
+        "segment": "alpha",
+    },
+    {
+        "person_id": "synthetic-002",
+        "age": 22,
+        "birth_date": "2004-06-07",
+        "district": "North",
+        "segment": "beta",
+    },
+    {
+        "person_id": "synthetic-003",
+        "age": 23,
+        "birth_date": "2003-12-25",
+        "district": "North",
+        "segment": "alpha",
+    },
+    {
+        "person_id": "synthetic-004",
+        "age": 41,
+        "birth_date": "1985-04-04",
+        "district": "South",
+        "segment": "beta",
+    },
+    {
+        "person_id": "synthetic-005",
+        "age": 42,
+        "birth_date": "1984-07-09",
+        "district": "South",
+        "segment": "alpha",
+    },
+    {
+        "person_id": "synthetic-006",
+        "age": 61,
+        "birth_date": "1965-11-13",
+        "district": "East",
+        "segment": "beta",
+    },
 ]
 
 POLICY = {
     "k": 3,
     "direct_identifiers": ["person_id"],
-    "output_fields": ["age", "district", "segment"],
+    "output_fields": ["age", "birth_date", "district", "segment"],
     "quasi_identifiers": {
         "age": [{"type": "integer_bucket", "width": 10}],
+        "birth_date": [{"type": "date_bucket", "width_years": 10}],
         "district": [
             {
                 "type": "category_map",
@@ -39,11 +76,12 @@ def test_release_generalizes_qi_drops_direct_ids_and_suppresses_small_classes() 
     assert result.released_count == 3
     assert result.suppressed_count == 3
     assert result.k == 3
-    assert result.generalization_levels == {"age": 1, "district": 1}
+    assert result.generalization_levels == {"age": 1, "birth_date": 1, "district": 1}
     assert ROWS == original
     assert all("person_id" not in row for row in result.records)
-    assert all(set(row) == {"age", "district", "segment"} for row in result.records)
+    assert all(set(row) == {"age", "birth_date", "district", "segment"} for row in result.records)
     assert all(row["age"] == "[20,29]" for row in result.records)
+    assert all(row["birth_date"] == "[2000,2009]" for row in result.records)
     assert all(row["district"] == "Metro" for row in result.records)
 
     final_groups: dict[tuple[object, object], int] = {}
@@ -199,6 +237,91 @@ def test_string_prefix_masks_values_shorter_than_requested_prefix() -> None:
     assert [row["postal"] for row in result.records] == ["*", "*"]
 
 
+def test_date_bucket_emits_deterministic_year_ranges_and_preserves_k_and_l() -> None:
+    rows = [
+        {"person_id": "a", "birth_date": "2001-02-03", "segment": "alpha"},
+        {"person_id": "b", "birth_date": "2008-02-29", "segment": "beta"},
+    ]
+    policy = {
+        "k": 2,
+        "direct_identifiers": ["person_id"],
+        "output_fields": ["birth_date", "segment"],
+        "quasi_identifiers": {"birth_date": [{"type": "date_bucket", "width_years": 10}]},
+        "l_diversity": {"l": 2, "sensitive_fields": ["segment"]},
+    }
+
+    result = anonymize_records(rows, policy)
+
+    assert result.records == (
+        {"birth_date": "[2000,2009]", "segment": "alpha"},
+        {"birth_date": "[2000,2009]", "segment": "beta"},
+    )
+    assert result.released_count == 2
+    assert result.suppressed_count == 0
+    assert result.generalization_levels == {"birth_date": 1}
+    assert result.l_diversity == 2
+
+
+def test_first_date_bucket_applies_even_when_raw_qi_class_already_meets_k() -> None:
+    rows = [
+        {"person_id": "a", "birth_date": "2008-02-29"},
+        {"person_id": "b", "birth_date": "2008-02-29"},
+    ]
+    policy = {
+        "k": 2,
+        "direct_identifiers": ["person_id"],
+        "output_fields": ["birth_date"],
+        "quasi_identifiers": {"birth_date": [{"type": "date_bucket", "width_years": 10}]},
+    }
+
+    result = anonymize_records(rows, policy)
+
+    assert result.records == (
+        {"birth_date": "[2000,2009]"},
+        {"birth_date": "[2000,2009]"},
+    )
+    assert result.released_count == 2
+    assert result.generalization_levels == {"birth_date": 1}
+
+
+@pytest.mark.parametrize("invalid_date", ["2023-02-29", "2024-2-09", "2024-02-29T00:00"])
+def test_date_bucket_rejects_invalid_or_non_iso_calendar_dates(invalid_date: str) -> None:
+    rows = [
+        {"person_id": "a", "birth_date": invalid_date},
+        {"person_id": "b", "birth_date": invalid_date},
+    ]
+    policy = {
+        "k": 2,
+        "direct_identifiers": ["person_id"],
+        "output_fields": ["birth_date"],
+        "quasi_identifiers": {"birth_date": [{"type": "date_bucket", "width_years": 10}]},
+    }
+
+    with pytest.raises(
+        KAnonymityError, match="requires (YYYY-MM-DD strings|valid ISO calendar dates)"
+    ):
+        anonymize_records(rows, policy)
+
+
+@pytest.mark.parametrize("width_years", [True, 0, 1_001])
+def test_date_bucket_rejects_malformed_width_policy(width_years: object) -> None:
+    policy = {
+        "k": 2,
+        "direct_identifiers": ["person_id"],
+        "output_fields": ["birth_date"],
+        "quasi_identifiers": {"birth_date": [{"type": "date_bucket", "width_years": width_years}]},
+    }
+
+    with pytest.raises(KAnonymityError, match="invalid width_years"):
+        anonymize_records(
+            [
+                {"person_id": "a", "birth_date": "2001-01-01"},
+                {"person_id": "b", "birth_date": "2002-01-01"},
+            ],
+            policy,
+        )
+
+
 def test_rejects_malformed_and_unsupported_policy() -> None:
     with pytest.raises(KAnonymityError, match="unsupported type"):
         anonymize_records(
@@ -221,7 +344,7 @@ def test_rejects_malformed_and_unsupported_policy() -> None:
             ROWS,
             {
                 **POLICY,
-                "output_fields": ["age", "district", "segment", "undeclared"],
+                "output_fields": ["age", "birth_date", "district", "segment", "undeclared"],
             },
         )
 
