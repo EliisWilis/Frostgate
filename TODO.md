@@ -26,7 +26,8 @@
 - [x] MCP request-size limits, local bearer authentication, project-root boundaries, privacyignore checks, bounded skill/audit reads, and sanitized errors are tested.
 - [x] The README and agent compatibility guide document the separation between MCP tools and Codex model traffic through `/v1/responses`.
 - [x] MCP contract tests pass; end-to-end verification with a specific Codex binary/version remains open and is not claimed as certified compatibility.
-- [x] A2A facade tersedia via `a2a_enabled` (agent card, JSON-RPC `/a2a`, auth lokal, delegasi teks); tetap opsional dan bukan dependensi runtime wajib.
+- [x] An opt-in A2A JSON-RPC facade (`a2a_enabled: true`) is available at `POST /a2a` and `/.well-known/agent-card.json`. It delegates text through the standard chat security path, is size-limited and authenticated, and does not require the `a2a-sdk` runtime dependency.
+- [ ] End-to-end verification with a specific A2A client remains open and is not claimed as certified compatibility.
 
 ## Opt-in read-only agent mode
 - [x] `agentic_enabled` is disabled by default; `agentic_max_steps` (1-32) and `agentic_max_file_bytes` (1,024-5,000,000) are validated.

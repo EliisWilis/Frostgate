@@ -24,7 +24,7 @@ Frostgate is an early-stage local gateway for AI coding agents, designed to help
 - Keep the upstream provider key in the gateway environment or OS keyring, separate from the local bearer token used by an agent.
 - Discover model IDs through authenticated `/v1/models` when the selected upstream supports a compatible catalog.
 - Apply configurable, bounded request/response checks and metadata-only local audit events; these controls are heuristics, not a sandbox.
-- Optionally enable Anthropic Messages and Gemini GenerateContent adapters; both are disabled by default and cover only a mapped subset.
+- Serve Anthropic Messages and Gemini GenerateContent-shaped requests by translating them through the selected provider (default), or opt in to native pass-through to Anthropic/Google; both cover only a mapped subset.
 - Use the optional interactive, plain-text TypeScript/Node terminal client for chat, read-only agent calls, model discovery, and delegating supported Python commands.
 - Generate bounded local JSONL test fixtures from an explicit schema with `frostgate synthetic-data`; it reads no source dataset and is not an anonymizer or Differential Privacy mechanism.
 - Apply limited k-anonymity to a local scalar JSONL table with `frostgate k-anonymize`, an explicit quasi-identifier policy, output allowlist, and suppression of every final class smaller than `k`; it is not a universal anonymizer or a Differential Privacy mechanism.
@@ -96,8 +96,8 @@ The project is in **Alpha**. Versions and optional dependencies are declared in 
 | `GET /v1/models` | Configured local service | Requires the local bearer token by default; fetches the selected provider's OpenAI-compatible model catalog. If the provider returns `404`, `405`, or `501`, Frostgate returns the configured model only and marks the response with `X-Frostgate-Models-Source: configured-fallback`. |
 | `POST /v1/chat/completions` | Supported provider routes | OpenAI Chat Completions-compatible requests; provider and model must be configured. |
 | `POST /v1/responses` | Native Responses only | Available for built-in `openai` or a custom provider with an explicitly registered native `responses_url`. Other providers return `501`; no lossy Chat Completions-to-Responses translation is attempted. |
-| `POST /v1/messages` | Opt-in native-agent adapter | Enable with `native_anthropic_enabled: true`. Applies ingress path checks, secret redaction, optional local scanner and egress checks; buffered JSON/SSE is replayed after inspection. |
-| `POST /v1beta/models/{model}:generateContent` and `:streamGenerateContent` | Opt-in native-agent adapter | Enable with `native_gemini_enabled: true`. Translates the supported text/function-call subset through Chat Completions and returns Gemini-shaped JSON or buffered SSE; unsupported part types are rejected. |
+| `POST /v1/messages` | Authenticated native-agent adapter | By default, translates the supported Anthropic text/tool subset through the selected provider's Chat Completions route. With `native_anthropic_enabled: true`, forwards instead to the fixed Anthropic API using `FROSTGATE_ANTHROPIC_API_KEY`. Both modes apply ingress path checks, secret redaction, the optional local scanner, egress checks before and after placeholder restoration, and audit; buffered JSON/SSE is replayed after inspection. |
+| `POST /v1beta/models/{model}:generateContent` and `:streamGenerateContent` | Authenticated native-agent adapter | By default, translates the supported Gemini text/function-call subset through the selected provider's Chat Completions route; the `:streamGenerateContent` path returns buffered SSE. With `native_gemini_enabled: true`, forwards instead to the fixed Gemini API using `FROSTGATE_GOOGLE_API_KEY`. Unsupported part types are rejected. |
 
 Built-in Chat Completions destinations are **OpenAI, OpenRouter, Groq, Google, Cerebras, and loopback-only Ollama**. Frostgate is not limited to that list: add any trusted provider or gateway that implements OpenAI Chat Completions with Bearer authentication. Custom providers may supply an explicit `models_url`; otherwise Frostgate derives `/models` from the configured `/chat/completions` endpoint. Ollama model names are discovered from its local tags API. A custom Responses URL is optional and must be explicitly supplied for an upstream that implements the native Responses API.
 
@@ -191,7 +191,7 @@ See [Security, privacy, and operational limits](#security-privacy-and-operationa
 
 ## Install on Linux, macOS, and Windows
 
-Frostgate is a local Python application. The gateway itself works on Linux, macOS, Windows, and Windows Subsystem for Linux (WSL) as long as Python 3.12 or newer is available. Use a virtual environment so the gateway and its dependencies remain isolated from the operating system.
+Frostgate is a local Python application for Unix-like systems. It runs on Linux and macOS, and on Windows through Windows Subsystem for Linux (WSL), with Python 3.12 or newer. Native Windows is not supported: the token, audit, and path checks rely on POSIX file ownership and permission semantics. Use a virtual environment so the gateway and its dependencies remain isolated from the operating system.
 
 ### Linux
 
@@ -223,29 +223,17 @@ python -m pip install --upgrade pip
 python -m pip install .
 ```
 
-### Windows PowerShell
+### Windows (WSL)
 
-Install Python 3.12+ from [python.org](https://www.python.org/downloads/windows/) or the Microsoft Store, and install Git from [git-scm.com](https://git-scm.com/download/win). In PowerShell:
-
-```powershell
-git clone https://github.com/EliisWilis/frostgate.git
-Set-Location frostgate
-py -3.12 -m venv .venv
-Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
-.\.venv\Scripts\Activate.ps1
-python -m pip install --upgrade pip
-python -m pip install .
-```
-
-If PowerShell activation is restricted by local policy, invoke the environment directly instead of changing a permanent policy:
+Native Windows is not supported. Install WSL from an administrator PowerShell, restart, and open the installed Linux distribution:
 
 ```powershell
-.\.venv\Scripts\frostgate.exe --help
+wsl --install
 ```
 
-Windows stores the local token and policy under the current user's home directory. Keep the default loopback binding; do not use `--host 0.0.0.0` or expose the service through a public firewall rule. WSL users should follow the Linux commands inside WSL and run the coding agent in the same WSL/network namespace when using `127.0.0.1`.
+Inside the WSL shell, follow the Linux commands above. Run the coding agent in the same WSL/network namespace when using `127.0.0.1`. Keep the default loopback binding; do not use `--host 0.0.0.0` or expose the service through a public firewall rule.
 
-### Initialize and start on any OS
+### Initialize and start
 
 After installation, use an absolute project path. The project directory is the policy boundary used by path checks; it does not grant Frostgate filesystem sandboxing:
 
@@ -255,13 +243,7 @@ frostgate provider use openrouter --model openrouter/auto
 frostgate start
 ```
 
-On Windows PowerShell, use a Windows path:
-
-```powershell
-frostgate init --project-root 'C:\Users\you\src\my-project' --provider openrouter
-frostgate provider use openrouter --model openrouter/auto
-frostgate start
-```
+Under WSL, use a Linux path such as `/home/you/src/my-project`.
 
 Keep the terminal running. The local service is available at `http://127.0.0.1:8080`; health can be checked at `http://127.0.0.1:8080/healthz`. The default local token is at `~/.frostgate/local-token` on Unix-like systems and under the equivalent user home directory on Windows. Do not commit that token, generated policy, or audit files.
 

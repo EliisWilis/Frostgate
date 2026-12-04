@@ -333,7 +333,9 @@ async def test_native_routes_block_secret_restored_after_output_reconstruction(
 
 
 @pytest.mark.asyncio
-async def test_native_routes_are_disabled_by_default_policy(base_settings):
+async def test_translated_route_without_provider_credential_fails_closed(base_settings):
+    # With native pass-through off, /v1/messages translates through the selected
+    # provider; without that provider's credential it must fail before any call.
     settings = replace(base_settings, native_anthropic_enabled=False)
     provider = NativeProvider(b"{}")
     response = await _post(
@@ -345,5 +347,6 @@ async def test_native_routes_are_disabled_by_default_policy(base_settings):
             "messages": [{"role": "user", "content": "hello"}],
         },
     )
-    assert response.status_code == 501
+    assert response.status_code == 503
+    assert response.json()["error"]["type"] == "configuration_error"
     assert provider.calls == []
