@@ -6,7 +6,7 @@
     <img src="https://img.shields.io/badge/Python-3.12%2B-3776AB?logo=python&logoColor=white" alt="Python 3.12 or newer" />
     <img src="https://img.shields.io/badge/Node.js-20%2B-339933?logo=nodedotjs&logoColor=white" alt="Node.js 20 or newer for the TypeScript CLI" />
     <a href="https://github.com/EliisWilis/blue-ice-project/actions/workflows/ci.yml"><img src="https://github.com/EliisWilis/blue-ice-project/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status" /></a>
-    <img src="https://img.shields.io/badge/License-MIT-007EC6" alt="MIT License" />
+    <img src="https://img.shields.io/badge/License-Apache%202.0-blue.svg" alt="Apache-2.0 License" />
     <img src="https://img.shields.io/badge/Status-Alpha-orange" alt="Alpha software" />
     <a href="#offline-demo"><img src="https://img.shields.io/badge/Demo-offline%20run-blue" alt="Run the offline demo" /></a>
     <a href="https://github.com/EliisWilis/blue-ice-project/stargazers"><img src="https://img.shields.io/github/stars/EliisWilis/blue-ice-project?style=flat&amp;cacheSeconds=300" alt="GitHub stars" /></a>
@@ -613,8 +613,8 @@ The Node package can also be linked locally as `frostgate-node` with `npm link`.
 - [Suggested good-first-issue drafts](docs/issue-ideas.md)
 - [Complete launch playbook](docs/launch-playbook.md)
 - [Example configuration](config.example.yaml)
-- [MIT license](LICENSE)
+- [Apache-2.0 license](LICENSE)
 
 ## License
 
-Frostgate code is released under the [MIT License](LICENSE). The repository's own `frostgate-proxy` skill is part of this project; third-party skill collections are not vendored here.
+Frostgate code is released under the [Apache License, Version 2.0](LICENSE). The repository's own `frostgate-proxy` skill is part of this project; third-party skill collections are not vendored here.

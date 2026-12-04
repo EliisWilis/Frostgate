@@ -82,4 +82,4 @@ npm run build
 4. For provider or agent support, include the official protocol documentation and identify which features were actually tested. Clearly label unverified behavior.
 5. Do not include credentials, prompts, private source code, or unpublished vulnerability details in the issue or pull request. For security-sensitive reports, contact the maintainers privately instead of opening a public issue.
 
-The project is licensed under the MIT License. By submitting a contribution, you agree that it may be distributed under that license.
+The project is licensed under the Apache License, Version 2.0. By submitting a contribution, you agree that it may be distributed under that license.

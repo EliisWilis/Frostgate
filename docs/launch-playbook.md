@@ -104,7 +104,7 @@ Frostgate is an alpha, loopback-only OpenAI-compatible gateway with one explicit
 
 **4 — Link and feedback**
 
-MIT-licensed source: https://github.com/EliisWilis/blue-ice-project. If it looks useful, try the offline demo, star the repo, or share a reproducible provider/agent compatibility result. Contributions and careful feedback are welcome.
+Apache-2.0-licensed source: https://github.com/EliisWilis/blue-ice-project. If it looks useful, try the offline demo, star the repo, or share a reproducible provider/agent compatibility result. Contributions and careful feedback are welcome.
 
 ## LinkedIn post
 
@@ -116,7 +116,7 @@ I added an offline demonstration so people can try the request path without an A
 
 This is alpha software and defense in depth—not a sandbox, certification, or zero-retention promise. Remaining request content is still sent to the configured provider, and individual agent compatibility needs verification.
 
-If you work on coding agents or OpenAI-compatible gateways, I would value feedback on the setup guide, model discovery, and protocol edge cases. The repository is MIT-licensed: https://github.com/EliisWilis/blue-ice-project
+If you work on coding agents or OpenAI-compatible gateways, I would value feedback on the setup guide, model discovery, and protocol edge cases. The repository is Apache-2.0-licensed: https://github.com/EliisWilis/blue-ice-project
 
 ## Reddit feedback request
 
