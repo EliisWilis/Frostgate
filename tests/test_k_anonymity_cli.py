@@ -29,6 +29,7 @@ _POLICY = {
             }
         ],
     },
+    "l_diversity": {"l": 2, "sensitive_fields": ["segment"]},
 }
 
 
@@ -55,6 +56,8 @@ def test_k_anonymize_cli_emits_only_released_jsonl_and_safe_summary(tmp_path: Pa
     assert all("person_id" not in row for row in released)
     assert all(row["age"] == "[20,29]" and row["district"] == "Metro" for row in released)
     assert "input=6 released=3 suppressed=3" in result.stderr
+    assert "l-diversity=2" in result.stderr
+    assert "alpha" not in result.stderr and "beta" not in result.stderr
     assert "synthetic-" not in result.stderr
     assert input_path.read_bytes() == original
 

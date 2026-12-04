@@ -20,5 +20,9 @@
         }
       }
     ]
+  },
+  "l_diversity": {
+    "l": 2,
+    "sensitive_fields": ["segment"]
   }
 }

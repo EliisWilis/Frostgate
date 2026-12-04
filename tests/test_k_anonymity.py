@@ -224,3 +224,94 @@ def test_rejects_malformed_and_unsupported_policy() -> None:
                 "output_fields": ["age", "district", "segment", "undeclared"],
             },
         )
+
+
+LDIVERSITY_POLICY = {
+    "k": 2,
+    "direct_identifiers": ["record_id"],
+    "output_fields": ["age", "condition"],
+    "quasi_identifiers": {"age": [{"type": "integer_bucket", "width": 10}]},
+    "l_diversity": {"l": 2, "sensitive_fields": ["condition"]},
+}
+
+
+def test_distinct_l_diversity_suppresses_homogeneous_qi_classes() -> None:
+    rows = [
+        {"record_id": "a", "age": 21, "condition": "alpha"},
+        {"record_id": "b", "age": 22, "condition": "alpha"},
+        {"record_id": "c", "age": 41, "condition": "beta"},
+        {"record_id": "d", "age": 42, "condition": "gamma"},
+    ]
+
+    result = anonymize_records(rows, LDIVERSITY_POLICY)
+
+    assert result.k == 2
+    assert result.l_diversity == 2
+    assert result.released_count == 2
+    assert result.suppressed_count == 2
+    assert {row["condition"] for row in result.records} == {"beta", "gamma"}
+    assert all(row["age"] == "[40,49]" for row in result.records)
+
+
+def test_l_diversity_generalizes_qis_until_classes_have_distinct_values() -> None:
+    rows = [
+        {"record_id": "a", "age": 20, "condition": "alpha"},
+        {"record_id": "b", "age": 20, "condition": "alpha"},
+        {"record_id": "c", "age": 40, "condition": "beta"},
+        {"record_id": "d", "age": 40, "condition": "gamma"},
+    ]
+    policy = {
+        **LDIVERSITY_POLICY,
+        "quasi_identifiers": {
+            "age": [
+                {"type": "integer_bucket", "width": 10},
+                {"type": "wildcard"},
+            ]
+        },
+    }
+
+    result = anonymize_records(rows, policy)
+
+    assert result.released_count == 4
+    assert result.suppressed_count == 0
+    assert all(row["age"] == "*" for row in result.records)
+    assert result.generalization_levels == {"age": 2}
+
+
+def test_l_diversity_compares_scalar_types_without_python_bool_int_collision() -> None:
+    rows = [
+        {"record_id": "a", "age": 20, "condition": True},
+        {"record_id": "b", "age": 20, "condition": 1},
+    ]
+    policy = {
+        **LDIVERSITY_POLICY,
+        "output_fields": ["age", "condition"],
+        "quasi_identifiers": {"age": [{"type": "wildcard"}]},
+    }
+
+    result = anonymize_records(rows, policy)
+
+    assert result.released_count == 2
+    assert [row["condition"] for row in result.records] == [True, 1]
+    assert result.generalization_levels == {"age": 0}
+
+
+def test_l_diversity_rejects_invalid_threshold_and_field_classification() -> None:
+    with pytest.raises(KAnonymityError, match="l must"):
+        anonymize_records(
+            ROWS, {**POLICY, "l_diversity": {"l": True, "sensitive_fields": ["segment"]}}
+        )
+    with pytest.raises(KAnonymityError, match="must not also be quasi-identifiers"):
+        anonymize_records(
+            ROWS,
+            {**POLICY, "l_diversity": {"l": 2, "sensitive_fields": ["age"]}},
+        )
+    with pytest.raises(KAnonymityError, match="included in output_fields"):
+        anonymize_records(
+            ROWS,
+            {
+                **POLICY,
+                "output_fields": ["age", "district"],
+                "l_diversity": {"l": 2, "sensitive_fields": ["segment"]},
+            },
+        )

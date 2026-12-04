@@ -885,12 +885,14 @@ def k_anonymize_command(
 
     sys.stdout.write(output_text)
     generalized_fields = sum(level > 0 for level in result.generalization_levels.values())
-    typer.echo(
+    summary = (
         "k-anonymity release: "
         f"k={result.k} input={result.input_count} released={result.released_count} "
-        f"suppressed={result.suppressed_count} generalized_fields={generalized_fields}",
-        err=True,
+        f"suppressed={result.suppressed_count} generalized_fields={generalized_fields}"
     )
+    if result.l_diversity is not None:
+        summary += f" l-diversity={result.l_diversity}"
+    typer.echo(summary, err=True)
 
 
 def main() -> None:

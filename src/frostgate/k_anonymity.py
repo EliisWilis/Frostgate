@@ -19,6 +19,7 @@ JSONScalar: TypeAlias = str | int | float | bool | None
 MAX_RECORDS = 20_000
 MAX_FIELDS = 64
 MAX_QUASI_IDENTIFIERS = 16
+MAX_SENSITIVE_ATTRIBUTES = 16
 MAX_GENERALIZATION_LEVELS = 8
 MAX_FIELD_NAME_LENGTH = 128
 MAX_STRING_VALUE_LENGTH = 4_096
@@ -51,6 +52,13 @@ class _Policy:
     generalizations: Mapping[str, tuple[_Generalization, ...]]
     direct_identifiers: tuple[str, ...]
     output_fields: tuple[str, ...]
+    l_diversity: _LDiversity | None
+
+
+@dataclass(frozen=True)
+class _LDiversity:
+    threshold: int
+    sensitive_fields: tuple[str, ...]
 
 
 @dataclass(frozen=True)
@@ -62,6 +70,7 @@ class KAnonymityResult:
     suppressed_count: int
     k: int
     generalization_levels: Mapping[str, int]
+    l_diversity: int | None
 
     @property
     def released_count(self) -> int:
@@ -149,7 +158,7 @@ def _parse_generalization(raw: object, field: str) -> _Generalization:
 def _parse_policy(raw: object) -> _Policy:
     policy = _object(raw, "policy")
     required_keys = frozenset({"k", "quasi_identifiers", "direct_identifiers", "output_fields"})
-    _check_keys(policy, required_keys, "policy")
+    _check_keys(policy, required_keys | {"l_diversity"}, "policy")
     if any(key not in policy for key in required_keys):
         raise KAnonymityError(
             "policy must define k, quasi_identifiers, direct_identifiers, and output_fields"
@@ -180,6 +189,30 @@ def _parse_policy(raw: object) -> _Policy:
     )
     output_fields = _name_list(policy["output_fields"], "output_fields", allow_empty=False)
     qis = tuple(raw_qis)
+
+    l_diversity: _LDiversity | None = None
+    if "l_diversity" in policy:
+        diversity_policy = _object(policy["l_diversity"], "l_diversity")
+        diversity_keys = frozenset({"l", "sensitive_fields"})
+        _check_keys(diversity_policy, diversity_keys, "l_diversity")
+        if any(key not in diversity_policy for key in diversity_keys):
+            raise KAnonymityError("l_diversity must define l and sensitive_fields")
+        threshold = diversity_policy["l"]
+        if type(threshold) is not int or not 2 <= threshold <= MAX_RECORDS:
+            raise KAnonymityError(f"l must be an integer between 2 and {MAX_RECORDS}")
+        sensitive_fields = _name_list(
+            diversity_policy["sensitive_fields"], "sensitive_fields", allow_empty=False
+        )
+        if len(sensitive_fields) > MAX_SENSITIVE_ATTRIBUTES:
+            raise KAnonymityError(
+                f"l_diversity may name no more than {MAX_SENSITIVE_ATTRIBUTES} fields"
+            )
+        if not set(sensitive_fields).issubset(output_fields):
+            raise KAnonymityError("l-diversity sensitive fields must be included in output_fields")
+        if set(sensitive_fields) & set(qis):
+            raise KAnonymityError("l-diversity sensitive fields must not also be quasi-identifiers")
+        l_diversity = _LDiversity(threshold=threshold, sensitive_fields=sensitive_fields)
+
     if len(set(direct_identifiers) | set(output_fields)) > MAX_FIELDS:
         raise KAnonymityError(f"policy may classify no more than {MAX_FIELDS} fields")
     if set(direct_identifiers) & set(output_fields):
@@ -193,6 +226,7 @@ def _parse_policy(raw: object) -> _Policy:
         generalizations=generalizations,
         direct_identifiers=direct_identifiers,
         output_fields=output_fields,
+        l_diversity=l_diversity,
     )
 
 
@@ -279,6 +313,34 @@ def _class_counts(
     return Counter(_equivalence_key(row, quasi_identifiers) for row in rows)
 
 
+def _eligible_equivalence_classes(
+    rows: Sequence[Mapping[str, JSONScalar]], policy: _Policy
+) -> set[str]:
+    counts = _class_counts(rows, policy.quasi_identifiers)
+    eligible = {key for key, size in counts.items() if size >= policy.k}
+    diversity = policy.l_diversity
+    if diversity is None or not eligible:
+        return eligible
+
+    distinct_values: dict[str, dict[str, set[str]]] = {}
+    for row in rows:
+        class_key = _equivalence_key(row, policy.quasi_identifiers)
+        field_values = distinct_values.setdefault(
+            class_key, {field: set() for field in diversity.sensitive_fields}
+        )
+        for field in diversity.sensitive_fields:
+            field_values[field].add(_equivalence_key(row, (field,)))
+
+    return {
+        class_key
+        for class_key in eligible
+        if all(
+            len(distinct_values[class_key][field]) >= diversity.threshold
+            for field in diversity.sensitive_fields
+        )
+    }
+
+
 def anonymize_records(records: object, policy: object) -> KAnonymityResult:
     """Generalize and suppress a scalar table under an explicit QI policy.
 
@@ -293,7 +355,8 @@ def anonymize_records(records: object, policy: object) -> KAnonymityResult:
 
     while True:
         counts = _class_counts(rows, parsed_policy.quasi_identifiers)
-        if counts and all(size >= parsed_policy.k for size in counts.values()):
+        eligible = _eligible_equivalence_classes(rows, parsed_policy)
+        if counts and len(eligible) == len(counts):
             break
         advanced = False
         for field in parsed_policy.quasi_identifiers:
@@ -309,15 +372,13 @@ def anonymize_records(records: object, policy: object) -> KAnonymityResult:
         if not advanced:
             break
 
-    final_counts = _class_counts(rows, parsed_policy.quasi_identifiers)
+    eligible = _eligible_equivalence_classes(rows, parsed_policy)
     released = tuple(
-        row
-        for row in rows
-        if final_counts[_equivalence_key(row, parsed_policy.quasi_identifiers)] >= parsed_policy.k
+        row for row in rows if _equivalence_key(row, parsed_policy.quasi_identifiers) in eligible
     )
     verified_counts = _class_counts(released, parsed_policy.quasi_identifiers)
-    if any(size < parsed_policy.k for size in verified_counts.values()):
-        raise RuntimeError("k-anonymity postcondition failed")
+    if set(verified_counts) != _eligible_equivalence_classes(released, parsed_policy):
+        raise RuntimeError("privacy constraint postcondition failed")
 
     return KAnonymityResult(
         records=released,
@@ -325,4 +386,5 @@ def anonymize_records(records: object, policy: object) -> KAnonymityResult:
         suppressed_count=len(source_rows) - len(released),
         k=parsed_policy.k,
         generalization_levels=levels_used,
+        l_diversity=(parsed_policy.l_diversity.threshold if parsed_policy.l_diversity else None),
     )
