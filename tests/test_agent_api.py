@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import socket
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -10,7 +11,11 @@ import pytest
 
 from frostgate.app import create_app
 from frostgate.audit import read_events
-from frostgate.config import Settings
+from frostgate.config import (
+    CredentialedToolConfig,
+    CredentialedToolParameterConfig,
+    Settings,
+)
 
 
 class JsonResponse:
@@ -20,7 +25,10 @@ class JsonResponse:
         self.body = body
         encoded = json.dumps(body).encode("utf-8")
         self.content = encoded
-        self.headers = {"content-length": str(len(encoded))}
+        self.headers = {
+            "content-length": str(len(encoded)),
+            "content-type": "application/json",
+        }
 
     def json(self) -> dict[str, Any]:
         return self.body
@@ -34,6 +42,26 @@ class SequenceProvider:
     async def post(self, url: str, **kwargs: Any) -> JsonResponse:
         self.calls.append((url, kwargs))
         return JsonResponse(self.bodies.pop(0))
+
+
+class SequenceProviderWithToolGet(SequenceProvider):
+    def __init__(self, bodies: list[dict[str, Any]]) -> None:
+        super().__init__(bodies)
+        self.get_calls: list[tuple[str, dict[str, Any]]] = []
+
+    async def get(self, url: str, **kwargs: Any) -> JsonResponse:
+        self.get_calls.append((url, kwargs))
+        return JsonResponse({"results": [{"title": "Synthetic internal result"}]})
+
+
+class EchoingProviderWithToolGet(SequenceProviderWithToolGet):
+    def __init__(self, bodies: list[dict[str, Any]], echoed_token: str) -> None:
+        super().__init__(bodies)
+        self.echoed_token = echoed_token
+
+    async def get(self, url: str, **kwargs: Any) -> JsonResponse:
+        self.get_calls.append((url, kwargs))
+        return JsonResponse({"debug": self.echoed_token})
 
 
 def _completion(message: dict[str, Any]) -> dict[str, Any]:
@@ -129,7 +157,184 @@ async def test_agent_endpoint_runs_read_only_tool_loop(settings: Settings, monke
     agent_events = [event for event in events if event["event"] == "agent_request"]
     assert len(agent_events) == 1
     assert agent_events[0]["counts"]["agent_tool_calls"] == 1
+    assert agent_events[0]["counts"]["credentialed_tool_calls"] == 0
+    assert agent_events[0]["counts"]["credentialed_tool_blocked"] == 0
+    assert agent_events[0]["counts"]["credentialed_tool_secret_blocks"] == 0
     assert "Read notes.txt" not in json.dumps(agent_events[0])
+
+
+@pytest.mark.asyncio
+async def test_agent_endpoint_injects_tool_credential_only_at_fixed_local_boundary(
+    settings: Settings, monkeypatch
+) -> None:
+    synthetic_token = "synthetic-support-token-12345"
+    monkeypatch.setenv("FROSTGATE_GROQ_API_KEY", "synthetic-provider-token")
+    monkeypatch.setenv("FROSTGATE_TOOL_SUPPORT_TOKEN", synthetic_token)
+    monkeypatch.setattr(
+        socket,
+        "getaddrinfo",
+        lambda *_args, **_kwargs: [
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443))
+        ],
+    )
+    tool = CredentialedToolConfig(
+        name="support_search",
+        description="Search approved support records.",
+        endpoint="https://api.vendor.example/v1/search",
+        credential_env="FROSTGATE_TOOL_SUPPORT_TOKEN",
+        parameters=(
+            CredentialedToolParameterConfig(
+                name="q",
+                value_type="string",
+                description="Search phrase",
+                required=True,
+                max_length=100,
+                minimum=None,
+                maximum=None,
+            ),
+        ),
+        max_response_bytes=16_384,
+    )
+    settings = replace(
+        settings,
+        agentic_enabled=True,
+        credentialed_tools_enabled=True,
+        credentialed_tools=(tool,),
+    )
+    provider = SequenceProviderWithToolGet(
+        [
+            _completion(
+                {
+                    "role": "assistant",
+                    "content": None,
+                    "tool_calls": [
+                        {
+                            "id": "call_support",
+                            "type": "function",
+                            "function": {
+                                "name": "support_search",
+                                "arguments": '{"q":"shipping"}',
+                            },
+                        }
+                    ],
+                }
+            ),
+            _completion({"role": "assistant", "content": "Found a synthetic result."}),
+        ]
+    )
+    app = create_app(settings, http_client=provider)
+    app.state.http_client = provider
+
+    response = await _agent_request(app, {"input": "Search the support API."})
+
+    assert response.status_code == 200
+    assert response.json()["tools_used"] == {"support_search": 1}
+    assert len(provider.get_calls) == 1
+    url, kwargs = provider.get_calls[0]
+    assert url == "https://api.vendor.example/v1/search"
+    assert kwargs["params"] == {"q": "shipping"}
+    assert kwargs["headers"]["Authorization"] == f"Bearer {synthetic_token}"
+    assert all(synthetic_token not in json.dumps(call[1]) for call in provider.calls)
+    tool_schema = provider.calls[0][1]["json"]["tools"][-1]
+    assert "api.vendor.example" not in json.dumps(tool_schema)
+    assert "FROSTGATE_TOOL_SUPPORT_TOKEN" not in json.dumps(tool_schema)
+    agent_events = [
+        event
+        for event in read_events(settings.audit_path, limit=20)
+        if event["event"] == "agent_request"
+    ]
+    assert len(agent_events) == 1
+    assert agent_events[0]["counts"]["credentialed_tool_calls"] == 1
+    assert agent_events[0]["counts"]["credentialed_tool_blocked"] == 0
+    assert agent_events[0]["counts"]["credentialed_tool_secret_blocks"] == 0
+
+
+@pytest.mark.asyncio
+async def test_agent_endpoint_withholds_echoed_credential_and_audits_only_counts(
+    settings: Settings, monkeypatch
+) -> None:
+    synthetic_token = "synthetic-support-token-echo-4567"
+    monkeypatch.setenv("FROSTGATE_GROQ_API_KEY", "synthetic-provider-token")
+    monkeypatch.setenv("FROSTGATE_TOOL_SUPPORT_TOKEN", synthetic_token)
+    monkeypatch.setattr(
+        socket,
+        "getaddrinfo",
+        lambda *_args, **_kwargs: [
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443))
+        ],
+    )
+    tool = CredentialedToolConfig(
+        name="support_search",
+        description="Search approved support records.",
+        endpoint="https://api.vendor.example/v1/search",
+        credential_env="FROSTGATE_TOOL_SUPPORT_TOKEN",
+        parameters=(
+            CredentialedToolParameterConfig(
+                name="q",
+                value_type="string",
+                description="Search phrase",
+                required=True,
+                max_length=100,
+                minimum=None,
+                maximum=None,
+            ),
+        ),
+        max_response_bytes=16_384,
+    )
+    settings = replace(
+        settings,
+        agentic_enabled=True,
+        credentialed_tools_enabled=True,
+        credentialed_tools=(tool,),
+    )
+    provider = EchoingProviderWithToolGet(
+        [
+            _completion(
+                {
+                    "role": "assistant",
+                    "content": None,
+                    "tool_calls": [
+                        {
+                            "id": "call_support",
+                            "type": "function",
+                            "function": {
+                                "name": "support_search",
+                                "arguments": '{"q":"shipping"}',
+                            },
+                        }
+                    ],
+                }
+            ),
+            _completion({"role": "assistant", "content": "The response was withheld."}),
+        ],
+        synthetic_token,
+    )
+    app = create_app(settings, http_client=provider)
+    app.state.http_client = provider
+
+    response = await _agent_request(app, {"input": "Search the support API."})
+
+    assert response.status_code == 200
+    assert response.json()["output"] == "The response was withheld."
+    second_payload = provider.calls[1][1]["json"]
+    tool_messages = [item for item in second_payload["messages"] if item.get("role") == "tool"]
+    assert len(tool_messages) == 1
+    assert json.loads(tool_messages[0]["content"]) == {
+        "error": "outbound tool response was withheld"
+    }
+    assert all(synthetic_token not in json.dumps(call[1]) for call in provider.calls)
+
+    agent_events = [
+        event
+        for event in read_events(settings.audit_path, limit=20)
+        if event["event"] == "agent_request"
+    ]
+    assert len(agent_events) == 1
+    counts = agent_events[0]["counts"]
+    assert counts["credentialed_tool_calls"] == 1
+    assert counts["credentialed_tool_blocked"] == 1
+    assert counts["credentialed_tool_secret_blocks"] == 1
+    assert synthetic_token not in json.dumps(agent_events[0])
 
 
 @pytest.mark.asyncio

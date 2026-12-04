@@ -78,6 +78,9 @@ def append_event(
                 "agent_steps",
                 "agent_tool_calls",
                 "agent_blocked_tools",
+                "credentialed_tool_calls",
+                "credentialed_tool_blocked",
+                "credentialed_tool_secret_blocks",
                 "input_chars",
                 "output_chars",
             }
@@ -236,6 +239,9 @@ def read_events(path: Path, limit: int = 50) -> list[dict[str, Any]]:
                 "agent_steps",
                 "agent_tool_calls",
                 "agent_blocked_tools",
+                "credentialed_tool_calls",
+                "credentialed_tool_blocked",
+                "credentialed_tool_secret_blocks",
                 "input_chars",
                 "output_chars",
             }

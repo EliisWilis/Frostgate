@@ -372,6 +372,33 @@ export FROSTGATE_TOKEN="$(cat "$HOME/.frostgate/local-token")"
 
 The initial MCP tools are read-only: capability discovery, model listing, metadata-only audit reading, installed-skill listing/reading, project-path policy checks, and deterministic security checks. MCP does not expose arbitrary shell execution, provider credentials, prompts, responses, or secret mappings. The MCP contract is tested locally; no Codex binary version is claimed as end-to-end verified yet.
 
+### Optional host-side credentials for fixed read-only API tools
+
+The agent can optionally call locally registered, fixed-destination HTTPS `GET` operations. This is separate from the model HTTP proxy and is disabled by default. It is available only through the authenticated `/v1/frostgate/agent` route; MCP does not execute these API operations. No service-specific integration is enabled by default.
+
+Add an operation to the private user-level `~/.frostgate/config.yaml` and enable agentic mode. Replace the example host and path with the exact API endpoint you trust:
+
+```yaml
+agentic_enabled: true
+credentialed_tools_enabled: true
+credentialed_tools:
+  - name: support_search
+    description: Search the approved support API for a short query.
+    endpoint: https://api.vendor.example/v1/search
+    credential_env: FROSTGATE_TOOL_SUPPORT_TOKEN
+    max_response_bytes: 16384
+    parameters:
+      - name: q
+        type: string
+        description: Search phrase
+        required: true
+        max_length: 200
+```
+
+Set `FROSTGATE_TOOL_SUPPORT_TOKEN` only in the Frostgate service environment. Do not put its value in YAML, agent settings, tool arguments, or project files. Frostgate attaches it as a Bearer header locally. The model can select only the registered operation and its declared query parameters; it cannot choose the URL, path, method, headers, or request body. Current operations are GET-only, limited to eight registrations, eight calls per agent turn, 16 KiB per response, and 64 KiB of outbound-tool results per turn. Redirects are disabled, calls time out after ten seconds, and runtime DNS answers must be public. The DNS check is not pinned to the connection, so DNS rebinding/TOCTOU remains a residual risk. Before returning a tool result to the model, Frostgate checks the injected token against bounded plaintext, Base64/Base64URL, hex, and percent-encoded forms. Fragmented, transformed, or over-limit values can still be missed; this is not a comprehensive response-secret scanner.
+
+The API response is returned to the model as tool output after Frostgate's ordinary request handling. Configure only endpoints and query fields whose results are appropriate to send to the selected AI provider. This feature does not make the external API, its data, or the provider private; it is not a sandbox or a universal leak-prevention guarantee. Tests use synthetic fixtures and mocked HTTP clients only; no live API or real credential is used by the test suite.
+
 ## Use the TypeScript/Node terminal client
 
 The Node client is an optional interactive, plain-text TypeScript front end. It uses ordinary text labels, with no decorative terminal symbols or ANSI styling. Direct `models`, `capabilities`, `chat`, and `agent` calls read the private local token file and call only `127.0.0.1`; other commands delegate to the Python CLI. It does not read or handle provider API keys. Token ownership/permission validation for direct calls is currently Unix-oriented; on Windows, use the Python `frostgate` CLI until equivalent secure ACL validation is implemented and tested.

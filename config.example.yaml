@@ -55,10 +55,27 @@ native_anthropic_enabled: false
 native_gemini_enabled: false
 mcp_enabled: false
 a2a_enabled: false
-# Opt-in read-only agent loop. No shell, file writes, or network tools.
+# Opt-in read-only agent loop. No shell, file writes, or network tools by default.
 agentic_enabled: false
 agentic_max_steps: 6
 agentic_max_file_bytes: 200000
+# Optional fixed-destination HTTPS GET operations; disabled by default.
+# Credentials come from FROSTGATE_TOOL_* environment variables, never YAML.
+credentialed_tools_enabled: false
+credentialed_tools: []
+# Example operation (replace the fixed endpoint with one you trust):
+# credentialed_tools:
+#   - name: support_search
+#     description: Search the approved support API.
+#     endpoint: https://api.vendor.example/v1/search
+#     credential_env: FROSTGATE_TOOL_SUPPORT_TOKEN
+#     max_response_bytes: 16384
+#     parameters:
+#       - name: q
+#         type: string
+#         description: Search phrase
+#         required: true
+#         max_length: 200
 custom_providers:
   # Custom providers must be trusted HTTPS OpenAI-compatible endpoints.
   # Keys are supplied separately, e.g. FROSTGATE_CUSTOM_VENDORX_API_KEY.

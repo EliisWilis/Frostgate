@@ -219,6 +219,87 @@ def test_settings_load_explicit_custom_responses_url(tmp_path: Path):
     )
 
 
+def test_credentialed_tool_settings_are_opt_in_and_fixed(tmp_path: Path):
+    import yaml
+
+    config = default_config(tmp_path)
+    config["project_root"] = str(tmp_path)
+    config["agentic_enabled"] = True
+    config["credentialed_tools_enabled"] = True
+    config["credentialed_tools"] = [
+        {
+            "name": "support_search",
+            "description": "Search approved support records.",
+            "endpoint": "https://api.vendor.example/v1/search",
+            "credential_env": "FROSTGATE_TOOL_SUPPORT_TOKEN",
+            "parameters": [
+                {
+                    "name": "q",
+                    "type": "string",
+                    "description": "Search query",
+                    "required": True,
+                    "max_length": 200,
+                }
+            ],
+        }
+    ]
+    config_path = tmp_path / "config.yaml"
+    config_path.write_text(yaml.safe_dump(config), encoding="utf-8")
+
+    settings = load_settings(config_path)
+
+    assert settings.credentialed_tools_enabled is True
+    assert len(settings.credentialed_tools) == 1
+    assert settings.credentialed_tools[0].endpoint == "https://api.vendor.example/v1/search"
+    assert settings.credentialed_tools[0].credential_env == "FROSTGATE_TOOL_SUPPORT_TOKEN"
+    assert settings.credentialed_tools[0].parameters[0].name == "q"
+
+
+def test_credentialed_tool_settings_default_to_disabled(tmp_path: Path):
+    import yaml
+
+    config = default_config(tmp_path)
+    config["project_root"] = str(tmp_path)
+    config_path = tmp_path / "config.yaml"
+    config_path.write_text(yaml.safe_dump(config), encoding="utf-8")
+
+    settings = load_settings(config_path)
+
+    assert settings.credentialed_tools_enabled is False
+    assert settings.credentialed_tools == ()
+
+
+@pytest.mark.parametrize(
+    ("endpoint", "credential_env"),
+    [
+        ("http://api.vendor.example/search", "FROSTGATE_TOOL_TOKEN"),
+        ("https://127.0.0.1/search", "FROSTGATE_TOOL_TOKEN"),
+        ("https://api.vendor.example/search?url=https://other.example", "FROSTGATE_TOOL_TOKEN"),
+        ("https://api.vendor.example/search", "OTHER_API_TOKEN"),
+    ],
+)
+def test_credentialed_tool_config_rejects_untrusted_destinations_or_secret_names(
+    tmp_path: Path, endpoint: str, credential_env: str
+):
+    import yaml
+
+    config = default_config(tmp_path)
+    config["project_root"] = str(tmp_path)
+    config["credentialed_tools"] = [
+        {
+            "name": "support_search",
+            "description": "Search approved support records.",
+            "endpoint": endpoint,
+            "credential_env": credential_env,
+        }
+    ]
+    config_path = tmp_path / "config.yaml"
+    config_path.write_text(yaml.safe_dump(config), encoding="utf-8")
+
+    with pytest.raises(ConfigurationError):
+        load_settings(config_path)
+
+
 def test_settings_use_only_provider_specific_environment_keys(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):

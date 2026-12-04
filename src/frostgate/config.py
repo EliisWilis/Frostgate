@@ -6,6 +6,7 @@ from an explicitly selected environment variable or the OS keyring.
 
 from __future__ import annotations
 
+import ipaddress
 import os
 import re
 import stat
@@ -18,6 +19,9 @@ import yaml
 
 _ALLOWED_PROVIDERS = {"openai", "openrouter", "groq", "google", "cerebras", "ollama"}
 _PROVIDER_NAME_RE = re.compile(r"^[a-z][a-z0-9_-]{1,47}$")
+_TOOL_NAME_RE = re.compile(r"^[a-z][a-z0-9_]{1,47}$")
+_TOOL_PARAMETER_RE = re.compile(r"^[a-z][a-z0-9_]{0,47}$")
+_TOOL_ENV_RE = re.compile(r"^FROSTGATE_TOOL_[A-Z0-9_]{1,64}$")
 _AST_IDENTIFIER_RE = re.compile(r"[A-Za-z_$][A-Za-z0-9_$]{0,127}")
 _DEFAULT_PRIVACY_RULES = (
     ".env",
@@ -43,6 +47,31 @@ _DEFAULT_PRIVACY_RULES = (
 
 class ConfigurationError(ValueError):
     """A generic configuration error that does not contain secret values."""
+
+
+@dataclass(frozen=True, slots=True)
+class CredentialedToolParameterConfig:
+    """One model-supplied query parameter accepted by a fixed GET operation."""
+
+    name: str
+    value_type: str
+    description: str
+    required: bool
+    max_length: int
+    minimum: int | None
+    maximum: int | None
+
+
+@dataclass(frozen=True, slots=True)
+class CredentialedToolConfig:
+    """Trusted local configuration for one fixed read-only API operation."""
+
+    name: str
+    description: str
+    endpoint: str
+    credential_env: str
+    parameters: tuple[CredentialedToolParameterConfig, ...]
+    max_response_bytes: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -88,6 +117,8 @@ class Settings:
     hybrid_summarize_fail_closed: bool = True
     ast_anonymize_enabled: bool = False
     ast_anonymize_identifiers: tuple[tuple[str, str], ...] = ()
+    credentialed_tools_enabled: bool = False
+    credentialed_tools: tuple[CredentialedToolConfig, ...] = ()
 
 
 def default_config(home: Path | None = None) -> dict[str, Any]:
@@ -111,6 +142,8 @@ def default_config(home: Path | None = None) -> dict[str, Any]:
         "agentic_enabled": False,
         "agentic_max_steps": 6,
         "agentic_max_file_bytes": 200_000,
+        "credentialed_tools_enabled": False,
+        "credentialed_tools": [],
         "injection_guard_enabled": True,
         "encoded_secret_check_enabled": False,
         "provenance_signing_enabled": False,
@@ -316,6 +349,178 @@ def load_settings(config_path: str | os.PathLike[str] | None = None) -> Settings
             _, responses_url = validate_custom_responses_provider(name, entry["responses_url"])
             custom_responses[name] = responses_url
 
+    tool_enabled = merged["credentialed_tools_enabled"]
+    if type(tool_enabled) is not bool:
+        raise ConfigurationError("credentialed_tools_enabled must be true or false")
+    raw_tools = merged["credentialed_tools"]
+    if not isinstance(raw_tools, list) or len(raw_tools) > 8:
+        raise ConfigurationError("credentialed_tools must be a list of at most 8 operations")
+    tool_names: set[str] = set()
+    credentialed_tools: list[CredentialedToolConfig] = []
+    for entry in raw_tools:
+        allowed_tool_keys = {
+            "name",
+            "description",
+            "endpoint",
+            "credential_env",
+            "parameters",
+            "max_response_bytes",
+        }
+        if (
+            not isinstance(entry, dict)
+            or not {"name", "description", "endpoint", "credential_env"}.issubset(entry)
+            or set(entry) - allowed_tool_keys
+        ):
+            raise ConfigurationError("Each credentialed tool operation has invalid fields")
+        name = entry["name"]
+        description = entry["description"]
+        endpoint = entry["endpoint"]
+        credential_env = entry["credential_env"]
+        if (
+            not isinstance(name, str)
+            or not _TOOL_NAME_RE.fullmatch(name)
+            or name in {"read_file", "list_dir", "search_text"}
+            or name in tool_names
+        ):
+            raise ConfigurationError("Credentialed tool names must be unique safe identifiers")
+        if (
+            not isinstance(description, str)
+            or not description.strip()
+            or len(description) > 512
+            or any(ord(char) < 32 for char in description)
+        ):
+            raise ConfigurationError("Credentialed tool description is invalid")
+        if not isinstance(credential_env, str) or not _TOOL_ENV_RE.fullmatch(credential_env):
+            raise ConfigurationError(
+                "Credentialed tools may reference only FROSTGATE_TOOL_* environment variables"
+            )
+        if (
+            not isinstance(endpoint, str)
+            or len(endpoint) > 2048
+            or any(ord(char) < 32 for char in endpoint)
+        ):
+            raise ConfigurationError("Credentialed tool endpoint is invalid")
+        try:
+            parsed_tool_url = urlsplit(endpoint)
+            hostname = parsed_tool_url.hostname
+            port = parsed_tool_url.port
+        except ValueError:
+            raise ConfigurationError("Credentialed tool endpoint is invalid") from None
+        if (
+            parsed_tool_url.scheme != "https"
+            or not hostname
+            or parsed_tool_url.username is not None
+            or parsed_tool_url.password is not None
+            or parsed_tool_url.query
+            or parsed_tool_url.fragment
+            or "?" in endpoint
+            or "#" in endpoint
+            or port not in (None, 443)
+            or hostname.lower() in {"localhost", "localhost.localdomain"}
+            or hostname.lower().endswith((".localhost", ".local", ".internal", ".test"))
+        ):
+            raise ConfigurationError(
+                "Credentialed tool endpoint must be a fixed public HTTPS URL without query or credentials"
+            )
+        try:
+            hostname.encode("idna")
+        except UnicodeError:
+            raise ConfigurationError("Credentialed tool endpoint host is invalid") from None
+        try:
+            literal_ip = ipaddress.ip_address(hostname)
+        except ValueError:
+            literal_ip = None
+        if literal_ip is not None and not literal_ip.is_global:
+            raise ConfigurationError("Credentialed tool endpoint must not use a private IP address")
+
+        raw_parameters = entry.get("parameters", [])
+        if not isinstance(raw_parameters, list) or len(raw_parameters) > 12:
+            raise ConfigurationError("Credentialed tool parameters must be a list of at most 12")
+        parameters: list[CredentialedToolParameterConfig] = []
+        parameter_names: set[str] = set()
+        for raw_parameter in raw_parameters:
+            parameter_keys = {
+                "name",
+                "type",
+                "description",
+                "required",
+                "max_length",
+                "minimum",
+                "maximum",
+            }
+            if (
+                not isinstance(raw_parameter, dict)
+                or not {"name", "type"}.issubset(raw_parameter)
+                or set(raw_parameter) - parameter_keys
+            ):
+                raise ConfigurationError("Credentialed tool parameter definition is invalid")
+            parameter_name = raw_parameter["name"]
+            value_type = raw_parameter["type"]
+            parameter_description = raw_parameter.get("description", "")
+            required = raw_parameter.get("required", False)
+            if (
+                not isinstance(parameter_name, str)
+                or not _TOOL_PARAMETER_RE.fullmatch(parameter_name)
+                or parameter_name in parameter_names
+                or not isinstance(value_type, str)
+                or value_type not in {"string", "integer"}
+                or not isinstance(parameter_description, str)
+                or len(parameter_description) > 256
+                or any(ord(char) < 32 for char in parameter_description)
+                or type(required) is not bool
+            ):
+                raise ConfigurationError("Credentialed tool parameter definition is invalid")
+            max_length = raw_parameter.get("max_length", 256)
+            minimum = raw_parameter.get("minimum")
+            maximum = raw_parameter.get("maximum")
+            if value_type == "string":
+                if (
+                    type(max_length) is not int
+                    or not 1 <= max_length <= 2048
+                    or minimum is not None
+                    or maximum is not None
+                ):
+                    raise ConfigurationError("String tool parameters require a valid max_length")
+            elif (
+                "max_length" in raw_parameter
+                or (minimum is not None and type(minimum) is not int)
+                or (maximum is not None and type(maximum) is not int)
+                or (minimum is not None and not -1_000_000_000 <= minimum <= 1_000_000_000)
+                or (maximum is not None and not -1_000_000_000 <= maximum <= 1_000_000_000)
+                or (minimum is not None and maximum is not None and minimum > maximum)
+            ):
+                raise ConfigurationError("Integer tool parameter bounds are invalid")
+            parameter_names.add(parameter_name)
+            parameters.append(
+                CredentialedToolParameterConfig(
+                    name=parameter_name,
+                    value_type=value_type,
+                    description=parameter_description,
+                    required=required,
+                    max_length=max_length,
+                    minimum=minimum,
+                    maximum=maximum,
+                )
+            )
+        max_response_bytes = entry.get("max_response_bytes", 16_384)
+        if type(max_response_bytes) is not int or not 1_024 <= max_response_bytes <= 16_384:
+            raise ConfigurationError("Credentialed tool max_response_bytes must be 1024-16384")
+        tool_names.add(name)
+        credentialed_tools.append(
+            CredentialedToolConfig(
+                name=name,
+                description=description.strip(),
+                endpoint=endpoint,
+                credential_env=credential_env,
+                parameters=tuple(parameters),
+                max_response_bytes=max_response_bytes,
+            )
+        )
+    if tool_enabled and (not merged["agentic_enabled"] or not credentialed_tools):
+        raise ConfigurationError(
+            "credentialed_tools_enabled requires agentic_enabled and at least one configured operation"
+        )
+
     provider = merged["provider"]
     model = merged["model"]
     if not isinstance(provider, str) or (
@@ -346,6 +551,7 @@ def load_settings(config_path: str | os.PathLike[str] | None = None) -> Settings
         "mcp_enabled",
         "a2a_enabled",
         "agentic_enabled",
+        "credentialed_tools_enabled",
         "injection_guard_enabled",
         "encoded_secret_check_enabled",
         "provenance_signing_enabled",
@@ -469,6 +675,8 @@ def load_settings(config_path: str | os.PathLike[str] | None = None) -> Settings
         hybrid_summarize_model=merged["hybrid_summarize_model"].strip(),
         hybrid_summarize_min_chars=merged["hybrid_summarize_min_chars"],
         hybrid_summarize_fail_closed=merged["hybrid_summarize_fail_closed"],
+        credentialed_tools_enabled=tool_enabled,
+        credentialed_tools=tuple(credentialed_tools),
     )
 
 

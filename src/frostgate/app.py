@@ -843,12 +843,31 @@ def create_app(
                     "agentic": {
                         "enabled": settings.agentic_enabled,
                         "mode": "read_only",
-                        "tools": ["read_file", "list_dir", "search_text"],
+                        "tools": [
+                            "read_file",
+                            "list_dir",
+                            "search_text",
+                            *(
+                                tool.name
+                                for tool in settings.credentialed_tools
+                                if settings.credentialed_tools_enabled
+                            ),
+                        ],
+                        "credentialed_api_tools_enabled": settings.credentialed_tools_enabled,
+                        "credentialed_api_tool_count": (
+                            len(settings.credentialed_tools)
+                            if settings.credentialed_tools_enabled
+                            else 0
+                        ),
                         "max_steps": settings.agentic_max_steps,
                         "max_file_bytes": settings.agentic_max_file_bytes,
                         "write_access": False,
                         "command_execution": False,
-                        "network_access": False,
+                        "network_access": (
+                            "fixed_allowlisted_api_get"
+                            if settings.credentialed_tools_enabled
+                            else False
+                        ),
                     },
                     "hybrid_summarizer": {
                         "enabled": settings.hybrid_summarize_enabled,
@@ -914,6 +933,10 @@ def create_app(
                 privacy_patterns=settings.privacyignore_rules,
                 max_steps=settings.agentic_max_steps,
                 max_file_bytes=settings.agentic_max_file_bytes,
+                outbound_tools=(
+                    settings.credentialed_tools if settings.credentialed_tools_enabled else ()
+                ),
+                http_client=request.app.state.http_client,
             )
         except PolicyBlocked as exc:
             await _safe_audit(
@@ -958,6 +981,9 @@ def create_app(
                 "agent_steps": result.steps,
                 "agent_tool_calls": result.tool_calls,
                 "agent_blocked_tools": result.blocked_tools,
+                "credentialed_tool_calls": result.credentialed_tool_calls,
+                "credentialed_tool_blocked": result.credentialed_tool_blocked,
+                "credentialed_tool_secret_blocks": result.credentialed_tool_secret_blocks,
                 "input_chars": len(payload["input"]),
                 "output_chars": len(result.text),
             },

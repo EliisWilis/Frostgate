@@ -9,6 +9,7 @@ Memusatkan kontrak AI API yang dipakai seluruh coding agent melalui satu gateway
 - Tambahkan test kontrak endpoint dan test bahwa authentication tetap berlaku.
 - Perbaiki error static typing pada egress firewall dan custom provider routing.
 - Import seluruh skill dari `manus-agency-skills` ke `skills/agency-*` tanpa metadata `.git`; pertahankan `skills/reverse-engineer-anything` sebagai skill REA proyek.
+- Tambahkan fondasi opsional untuk tool API read-only: operasi `GET` ber-endpoint tetap, kredensial `FROSTGATE_TOOL_*` diinjeksi lokal, dan hasil dibatasi serta diperiksa sebelum masuk kembali ke konteks model. Fondasi ini tidak memilih vendor/API tertentu; operasi baru memerlukan endpoint dan skema yang dipercaya di konfigurasi privat.
 
 ## Batasan keamanan
 API key upstream tetap hanya di proses gateway/keyring. Endpoint capability tidak mengembalikan credential, prompt, response, filesystem path, atau audit content. LLM Guard tetap opt-in dan fail-closed ketika aktif.

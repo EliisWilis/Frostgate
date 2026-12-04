@@ -112,6 +112,8 @@ enabled = true
 
 Set `FROSTGATE_TOKEN` to the local Frostgate token, never to an upstream provider key. The initial tools are read-only capability/model discovery, metadata-only audit reading, skill metadata/content reading, project-path policy checks, and deterministic security checks. MCP does not replace `/v1/responses`, and Frostgate does not expose arbitrary shell execution through MCP. The MCP server has local contract tests; no specific Codex binary/version is end-to-end verified yet.
 
+Separately, Frostgate can be configured with optional fixed-destination, read-only HTTPS `GET` operations for its authenticated `/v1/frostgate/agent` loop. Their credentials are injected only by the local executor and are not part of MCP, client configuration, or model-visible arguments. This feature is disabled by default and requires an explicit local allowlist; see the README section “Optional host-side credentials for fixed read-only API tools.”
+
 ### Codex Security CLI
 
 Install only from the [official Codex Security CLI guide][5]; that guide lists the supported Node.js/Python versions and install methods. Codex Security is a separate application with its own scanner authentication and configuration. It does not automatically inherit the ordinary Codex CLI settings.[6] [7]
