@@ -101,6 +101,8 @@ class RequestSizeLimitMiddleware:
                 scope.get("path")
                 in {
                     "/mcp",
+                    "/a2a",
+                    "/a2a/",
                     "/v1/chat/completions",
                     "/v1/responses",
                     "/v1/messages",
@@ -309,29 +311,37 @@ def _replace_assistant_strings(response_body: dict[str, Any], transform: Any) ->
 def _chat_sse_bytes(body: dict[str, Any]) -> bytes:
     """Serialize one buffered chat response into the exact replayed SSE bytes."""
     try:
-        choice = body["choices"][0]
-        message = choice["message"]
-        delta: dict[str, Any] = {"role": "assistant"}
-        for key in ("content", "tool_calls", "refusal", "function_call"):
-            if key in message:
-                delta[key] = message[key]
-        chunk = {
-            "id": body.get("id", "chatcmpl-frostgate"),
-            "object": "chat.completion.chunk",
-            "created": body.get("created", int(time.time())),
-            "model": body.get("model", "frostgate"),
-            "choices": [
-                {
-                    "index": choice.get("index", 0),
-                    "delta": delta,
-                    "finish_reason": choice.get("finish_reason", "stop"),
-                }
-            ],
-        }
-        data = "data: " + json.dumps(chunk, separators=(",", ":"), ensure_ascii=False) + "\n\n"
+        choices = body["choices"]
+        if not isinstance(choices, list) or not choices:
+            raise ValueError("no choices")
+        frames: list[str] = []
+        for position, choice in enumerate(choices):
+            if not isinstance(choice, dict) or not isinstance(choice.get("message"), dict):
+                raise ValueError("invalid choice")
+            message = choice["message"]
+            delta: dict[str, Any] = {"role": "assistant"}
+            for key in ("content", "tool_calls", "refusal", "function_call"):
+                if key in message:
+                    delta[key] = message[key]
+            chunk = {
+                "id": body.get("id", "chatcmpl-frostgate"),
+                "object": "chat.completion.chunk",
+                "created": body.get("created", int(time.time())),
+                "model": body.get("model", "frostgate"),
+                "choices": [
+                    {
+                        "index": choice.get("index", position),
+                        "delta": delta,
+                        "finish_reason": choice.get("finish_reason", "stop"),
+                    }
+                ],
+            }
+            frames.append(
+                "data: " + json.dumps(chunk, separators=(",", ":"), ensure_ascii=False) + "\n\n"
+            )
     except Exception:
         raise ProviderRequestError("provider returned an invalid streamable response") from None
-    return data.encode("utf-8") + b"data: [DONE]\n\n"
+    return "".join(frames).encode("utf-8") + b"data: [DONE]\n\n"
 
 
 def _stream_response(
@@ -639,11 +649,90 @@ def create_app(
             )
         return None
 
+    def missing_credential(provider: str | None = None) -> Response | None:
+        selected = provider or settings.provider
+        if selected == "ollama" or resolve_provider_key(settings, provider=selected):
+            return None
+        return JSONResponse(
+            status_code=503,
+            content={
+                "error": {
+                    "message": "No API credential is configured for the selected provider",
+                    "type": "configuration_error",
+                }
+            },
+        )
+
+    async def read_json_object(request: Request) -> dict[str, Any]:
+        try:
+            payload = await request.json()
+        except Exception:
+            raise ValueError("Request body must be valid JSON") from None
+        if not isinstance(payload, dict):
+            raise ValueError("JSON request body must be an object")
+        return payload
+
+    async def enforce_registry_policy(output: str) -> None:
+        if not settings.registry_checks:
+            return
+        packages = extract_packages(output)
+        findings = await check_packages(
+            output, client=app.state.http_client, cache=settings.registry_cache_path
+        )
+        suspicious = [
+            item
+            for item in findings
+            if item.get("reason") in {"not_found", "recently_created", "verification_unavailable"}
+        ]
+        unknown = [item for item in packages if item["ecosystem"] not in {"pypi", "npm"}]
+        if suspicious or unknown:
+            raise PolicyBlocked(
+                ["package_registry_risk" if suspicious else "package_registry_unverified"],
+                public_message="Provider response blocked by package safety policy",
+            )
+
+    async def adapter_failure(
+        exc: Exception, *, event: str, provider: str, started: float
+    ) -> Response:
+        if isinstance(exc, PolicyBlocked):
+            outcome, status, rules = "blocked", 403, exc.rules
+            error = {"type": "frostgate_policy_block", "message": str(exc), "rules": rules}
+        elif isinstance(exc, (ValueError, ScanRejected)):
+            blocked = isinstance(exc, ScanRejected)
+            outcome, status = ("blocked", 403) if blocked else ("blocked", 400)
+            rules = ["scanner_rejected" if blocked else "invalid_request"]
+            error = {"type": rules[0], "message": str(exc)}
+        elif isinstance(exc, ScannerUnavailable):
+            outcome, status, rules = "blocked", 503, ["scanner_unavailable"]
+            error = {
+                "type": "scanner_unavailable",
+                "message": "Configured scanner is unavailable; request blocked",
+            }
+        elif isinstance(exc, ProviderRequestError):
+            outcome, status, rules = "error", 502, ["provider_error"]
+            error = {"type": "provider_error", "message": str(exc)}
+        else:
+            outcome, status, rules = "error", 503, ["internal_error"]
+            error = {
+                "type": "frostgate_error",
+                "message": "Frostgate could not safely complete this request",
+            }
+        await _safe_audit(
+            settings,
+            event=f"{event}_{outcome}",
+            outcome=outcome,
+            provider=provider,
+            counts={},
+            rules=rules,
+            latency_ms=int((time.monotonic() - started) * 1000),
+        )
+        return JSONResponse(status_code=status, content={"error": error})
+
     @app.get("/.well-known/agent-card.json")
     async def a2a_agent_card() -> Response:
         if not settings.a2a_enabled:
             return JSONResponse(status_code=404, content={"detail": "Not Found"})
-        interface_url = a2a_base_url or "http://127.0.0.1:8000/a2a"
+        interface_url = a2a_base_url or "http://127.0.0.1:8080/a2a"
         if not interface_url.rstrip("/").endswith("/a2a"):
             interface_url = interface_url.rstrip("/") + "/a2a"
         return JSONResponse(
@@ -663,9 +752,10 @@ def create_app(
         denied = await require_local_auth(request)
         if denied:
             return denied
+        started = time.monotonic()
         try:
-            payload = await request.json()
-            params = payload.get("params", {}) if isinstance(payload, dict) else {}
+            payload = await read_json_object(request)
+            params = payload.get("params", {})
             message = params.get("message", {}) if isinstance(params, dict) else {}
             parts = message.get("parts", []) if isinstance(message, dict) else []
             text = "\n".join(
@@ -677,19 +767,14 @@ def create_app(
                 return JSONResponse(
                     status_code=400, content={"detail": "A text message is required"}
                 )
+            missing = missing_credential()
+            if missing is not None:
+                return missing
             result = await _adapter_chat(
-                {"model": settings.model, "messages": [{"role": "user", "content": text}]}
+                {"model": settings.model, "messages": [{"role": "user", "content": text}]},
+                event="a2a",
             )
             answer = "\n".join(_assistant_texts(result))
-            await asyncio.to_thread(
-                append_event,
-                settings.audit_path,
-                event="a2a_request",
-                outcome="allowed",
-                provider=settings.provider,
-                counts={"input_chars": len(text), "output_chars": len(answer)},
-                latency_ms=0,
-            )
             return JSONResponse(
                 content={
                     "jsonrpc": "2.0",
@@ -697,24 +782,11 @@ def create_app(
                     "result": {"message": {"role": "ROLE_AGENT", "parts": [{"text": answer}]}},
                 }
             )
-        except PolicyBlocked as exc:
-            return JSONResponse(
-                status_code=403,
-                content={"error": {"type": "frostgate_policy_block", "message": str(exc)}},
-            )
-        except (ProviderRequestError, ValueError) as exc:
-            return JSONResponse(
-                status_code=502, content={"error": {"type": "provider_error", "message": str(exc)}}
-            )
-        except Exception:
-            return JSONResponse(
-                status_code=503,
-                content={
-                    "error": {
-                        "type": "frostgate_error",
-                        "message": "Frostgate could not safely complete this request",
-                    }
-                },
+        except AuditUnavailable:
+            raise
+        except Exception as exc:
+            return await adapter_failure(
+                exc, event="a2a", provider=settings.provider, started=started
             )
 
     app.add_api_route("/a2a", a2a_rpc, methods=["POST"])
@@ -804,15 +876,32 @@ def create_app(
                         "method": "POST",
                         "path": "/v1/messages",
                         "supported": True,
-                        "translation": "anthropic_to_chat_completions",
-                        "streaming": "buffered_json_only",
+                        "mode": (
+                            "native_pass_through"
+                            if settings.native_anthropic_enabled
+                            else "translated_via_selected_provider"
+                        ),
+                        "translation": (
+                            None
+                            if settings.native_anthropic_enabled
+                            else "anthropic_to_chat_completions"
+                        ),
+                        "streaming": "buffered_replay",
                     },
                     "gemini_generate_content": {
                         "method": "POST",
                         "path": "/v1beta/models/{model}:generateContent",
+                        "stream_path": "/v1beta/models/{model}:streamGenerateContent",
                         "supported": True,
-                        "translation": "gemini_to_chat_completions",
-                        "streaming": "buffered_json_only",
+                        "mode": (
+                            "native_pass_through"
+                            if settings.native_gemini_enabled
+                            else "translated_via_selected_provider"
+                        ),
+                        "translation": (
+                            None if settings.native_gemini_enabled else "gemini_to_chat_completions"
+                        ),
+                        "streaming": "buffered_replay",
                     },
                 },
                 "security": {
@@ -1374,8 +1463,9 @@ def create_app(
             key = None
             vault.clear()
 
-    async def _adapter_chat(payload: dict[str, Any]) -> dict[str, Any]:
+    async def _adapter_chat(payload: dict[str, Any], *, event: str = "chat") -> dict[str, Any]:
         """Run a translated native-agent request through the chat security path."""
+        started = time.monotonic()
         payload, _injection_removed = _sanitize_ingress(settings, payload)
         messages, _stream = _validate_chat_payload(payload)
         findings = inspect_messages(messages, settings.project_root, settings.privacyignore_rules)
@@ -1450,13 +1540,17 @@ def create_app(
 
                 response = _replace_assistant_strings(response, strip_canary)
             output = "\n".join(_assistant_texts(response))
-            if inspect_output(output, allowed_domains=settings.allowed_domains):
-                raise PolicyBlocked(["egress_policy_block"])
+            output_findings = inspect_output(output, allowed_domains=settings.allowed_domains)
+            if output_findings:
+                raise PolicyBlocked(sorted({str(item["rule"]) for item in output_findings}))
+            await enforce_registry_policy(output)
             mapping = _collect_vault_mapping(clean_payload, vault)
             identifiers_restored = 0
+            secrets_restored = 0
 
             def restore_identifiers(value: str) -> str:
-                nonlocal identifiers_restored
+                nonlocal identifiers_restored, secrets_restored
+                secrets_restored += sum(value.count(placeholder) for placeholder in mapping)
                 restored, counts = reconstruct(
                     value,
                     vault=mapping,
@@ -1477,17 +1571,20 @@ def create_app(
             await asyncio.to_thread(
                 append_event,
                 settings.audit_path,
-                event="chat_request",
+                event=f"{event}_request",
                 outcome="allowed",
                 provider=settings.provider,
                 counts={
                     "secrets_redacted": redacted_count,
+                    "secrets_restored": secrets_restored,
                     "identifiers_anonymized": anonymized_count,
                     "identifiers_restored": identifiers_restored,
                     "canaries_removed": canary_removed,
                     "messages_summarized": summarized_count,
+                    "input_chars": sum(len(text) for text in _all_strings(payload)),
+                    "output_chars": len(final_output),
                 },
-                latency_ms=0,
+                latency_ms=int((time.monotonic() - started) * 1000),
             )
             return response
         finally:
@@ -1593,44 +1690,46 @@ def create_app(
     @app.post("/v1/messages")
     async def anthropic_messages(request: Request) -> Response:
         if not settings.native_anthropic_enabled:
-            if not resolve_provider_key(settings):
-                return JSONResponse(
-                    status_code=501,
-                    content={
-                        "error": {
-                            "type": "not_implemented",
-                            "message": "Native Anthropic route is disabled",
-                        }
-                    },
-                )
             denied = await require_local_auth(request)
             if denied:
                 return denied
+            started = time.monotonic()
             try:
-                payload = await request.json()
-                translated = await _adapter_chat(anthropic_to_chat(payload))
+                payload = await read_json_object(request)
+                translated_payload = anthropic_to_chat(payload)
+                if settings.provider != "ollama" and not resolve_provider_key(settings):
+                    return JSONResponse(
+                        status_code=501,
+                        content={
+                            "error": {
+                                "type": "not_implemented",
+                                "message": "Translated Anthropic route requires a configured provider",
+                            }
+                        },
+                    )
+                translated = await _adapter_chat(translated_payload, event="anthropic")
                 if payload.get("stream") is True:
                     return Response(
                         content=chat_to_anthropic_sse(translated, model=payload["model"]),
                         media_type="text/event-stream",
                     )
                 return JSONResponse(content=chat_to_anthropic(translated, model=payload["model"]))
-            except PolicyBlocked as exc:
-                return JSONResponse(
-                    status_code=403,
-                    content={"error": {"type": "frostgate_policy_block", "message": str(exc)}},
-                )
-            except (ProviderRequestError, ValueError) as exc:
-                return JSONResponse(
-                    status_code=502,
-                    content={"error": {"type": "provider_error", "message": str(exc)}},
+            except AuditUnavailable:
+                raise
+            except Exception as exc:
+                return await adapter_failure(
+                    exc, event="anthropic", provider=settings.provider, started=started
                 )
         denied = await require_local_auth(request, ("authorization", "x-api-key"))
         if denied:
             return denied
+        started = time.monotonic()
         vault: SessionVault | None = None
         try:
-            payload = await request.json()
+            payload = await read_json_object(request)
+            missing = missing_credential("anthropic")
+            if missing is not None:
+                return missing
             clean_payload, vault, _redacted_count, _injection_removed = _secure_native_ingress(
                 payload
             )
@@ -1670,14 +1769,15 @@ def create_app(
                             }
                         )
                     )
+                await enforce_registry_policy(replay_text)
                 await asyncio.to_thread(
                     append_event,
                     settings.audit_path,
                     event="anthropic_request",
                     outcome="allowed",
-                    provider="none",
-                    counts={},
-                    latency_ms=0,
+                    provider="anthropic",
+                    counts={"secrets_redacted": _redacted_count},
+                    latency_ms=int((time.monotonic() - started) * 1000),
                 )
                 return Response(
                     content=replay,
@@ -1705,54 +1805,22 @@ def create_app(
                         {str(item.get("rule", "egress_policy_block")) for item in final_findings}
                     )
                 )
+            await enforce_registry_policy(final_output)
             await asyncio.to_thread(
                 append_event,
                 settings.audit_path,
                 event="anthropic_request",
                 outcome="allowed",
-                provider="none",
-                counts={},
-                latency_ms=0,
+                provider="anthropic",
+                counts={"secrets_redacted": _redacted_count},
+                latency_ms=int((time.monotonic() - started) * 1000),
             )
             return JSONResponse(content=replay, headers=provenance_headers(body=replay))
-        except PolicyBlocked as exc:
-            return JSONResponse(
-                status_code=403,
-                content={
-                    "error": {
-                        "type": "frostgate_policy_block",
-                        "message": str(exc),
-                        "rules": exc.rules,
-                    }
-                },
-            )
-        except ScannerUnavailable:
-            return JSONResponse(
-                status_code=503,
-                content={
-                    "error": {
-                        "type": "scanner_unavailable",
-                        "message": "Configured scanner is unavailable; request blocked",
-                    }
-                },
-            )
-        except (ValueError, ScanRejected) as exc:
-            return JSONResponse(
-                status_code=400, content={"error": {"type": "invalid_request", "message": str(exc)}}
-            )
-        except ProviderRequestError as exc:
-            return JSONResponse(
-                status_code=502, content={"error": {"type": "provider_error", "message": str(exc)}}
-            )
-        except Exception:
-            return JSONResponse(
-                status_code=503,
-                content={
-                    "error": {
-                        "type": "frostgate_error",
-                        "message": "Frostgate could not safely complete this request",
-                    }
-                },
+        except AuditUnavailable:
+            raise
+        except Exception as exc:
+            return await adapter_failure(
+                exc, event="anthropic", provider="anthropic", started=started
             )
         finally:
             if vault is not None:
@@ -1762,45 +1830,49 @@ def create_app(
     @app.post("/v1beta/models/{model}:streamGenerateContent")
     async def gemini_generate_content(model: str, request: Request) -> Response:
         if not settings.native_gemini_enabled:
-            if not resolve_provider_key(settings):
-                return JSONResponse(
-                    status_code=501,
-                    content={
-                        "error": {
-                            "type": "not_implemented",
-                            "message": "Native Gemini route is disabled",
-                        }
-                    },
-                )
             denied = await require_local_auth(request)
             if denied:
                 return denied
+            started = time.monotonic()
             try:
-                payload = await request.json()
+                payload = await read_json_object(request)
                 payload["model"] = model
-                translated = await _adapter_chat(gemini_to_chat(payload))
+                is_stream = request.url.path.endswith(":streamGenerateContent")
+                payload["stream"] = is_stream or payload.get("stream") is True
+                translated_payload = gemini_to_chat(payload)
+                if settings.provider != "ollama" and not resolve_provider_key(settings):
+                    return JSONResponse(
+                        status_code=501,
+                        content={
+                            "error": {
+                                "type": "not_implemented",
+                                "message": "Translated Gemini route requires a configured provider",
+                            }
+                        },
+                    )
+                translated = await _adapter_chat(translated_payload, event="gemini")
                 if payload.get("stream") is True:
                     return Response(
                         content=chat_to_gemini_sse(translated), media_type="text/event-stream"
                     )
                 return JSONResponse(content=chat_to_gemini(translated))
-            except PolicyBlocked as exc:
-                return JSONResponse(
-                    status_code=403,
-                    content={"error": {"type": "frostgate_policy_block", "message": str(exc)}},
-                )
-            except (ProviderRequestError, ValueError) as exc:
-                return JSONResponse(
-                    status_code=502,
-                    content={"error": {"type": "provider_error", "message": str(exc)}},
+            except AuditUnavailable:
+                raise
+            except Exception as exc:
+                return await adapter_failure(
+                    exc, event="gemini", provider=settings.provider, started=started
                 )
         denied = await require_local_auth(request, ("authorization", "x-goog-api-key"))
         if denied:
             return denied
+        started = time.monotonic()
         vault: SessionVault | None = None
         try:
-            payload = await request.json()
-            clean_payload, vault, _redacted_count, _injection_removed = _secure_native_ingress(
+            payload = await read_json_object(request)
+            missing = missing_credential("google")
+            if missing is not None:
+                return missing
+            clean_payload, vault, redacted_count, _injection_removed = _secure_native_ingress(
                 payload
             )
             prompt = "\n".join(_all_strings(clean_payload))
@@ -1822,8 +1894,12 @@ def create_app(
                     findings = find_encoded_secrets(text, vault.secret_values())
                     if findings:
                         raise PolicyBlocked(sorted({str(item["rule"]) for item in findings}))
-                if inspect_output(text, allowed_domains=settings.allowed_domains):
-                    raise PolicyBlocked(["egress_policy_block"])
+                findings = inspect_final_output(
+                    text, allowed_domains=settings.allowed_domains, reconstructed=True
+                )
+                if findings:
+                    raise PolicyBlocked(sorted({str(item["rule"]) for item in findings}))
+                await enforce_registry_policy(text)
                 normalized: list[str] = []
                 for line in text.splitlines():
                     if line.startswith("data: "):
@@ -1835,6 +1911,15 @@ def create_app(
                             pass
                     normalized.append(line)
                 replay_bytes = ("\n".join(normalized) + "\n\n").encode()
+                await asyncio.to_thread(
+                    append_event,
+                    settings.audit_path,
+                    event="gemini_request",
+                    outcome="allowed",
+                    provider="google",
+                    counts={"secrets_redacted": redacted_count},
+                    latency_ms=int((time.monotonic() - started) * 1000),
+                )
                 return Response(
                     content=replay_bytes,
                     media_type="text/event-stream",
@@ -1848,48 +1933,26 @@ def create_app(
                 findings = find_encoded_secrets(final_output, vault.secret_values())
                 if findings:
                     raise PolicyBlocked(sorted({str(item["rule"]) for item in findings}))
-            if inspect_output(final_output, allowed_domains=settings.allowed_domains):
-                raise PolicyBlocked(["egress_policy_block"])
+            findings = inspect_final_output(
+                final_output, allowed_domains=settings.allowed_domains, reconstructed=True
+            )
+            if findings:
+                raise PolicyBlocked(sorted({str(item["rule"]) for item in findings}))
+            await enforce_registry_policy(final_output)
+            await asyncio.to_thread(
+                append_event,
+                settings.audit_path,
+                event="gemini_request",
+                outcome="allowed",
+                provider="google",
+                counts={"secrets_redacted": redacted_count},
+                latency_ms=int((time.monotonic() - started) * 1000),
+            )
             return JSONResponse(content=restored, headers=provenance_headers(body=restored))
-        except PolicyBlocked as exc:
-            return JSONResponse(
-                status_code=403,
-                content={
-                    "error": {
-                        "type": "frostgate_policy_block",
-                        "message": str(exc),
-                        "rules": exc.rules,
-                    }
-                },
-            )
-        except ScannerUnavailable:
-            return JSONResponse(
-                status_code=503,
-                content={
-                    "error": {
-                        "type": "scanner_unavailable",
-                        "message": "Configured scanner is unavailable; request blocked",
-                    }
-                },
-            )
-        except (ValueError, ScanRejected) as exc:
-            return JSONResponse(
-                status_code=400, content={"error": {"type": "invalid_request", "message": str(exc)}}
-            )
-        except ProviderRequestError as exc:
-            return JSONResponse(
-                status_code=502, content={"error": {"type": "provider_error", "message": str(exc)}}
-            )
-        except Exception:
-            return JSONResponse(
-                status_code=503,
-                content={
-                    "error": {
-                        "type": "frostgate_error",
-                        "message": "Frostgate could not safely complete this request",
-                    }
-                },
-            )
+        except AuditUnavailable:
+            raise
+        except Exception as exc:
+            return await adapter_failure(exc, event="gemini", provider="google", started=started)
         finally:
             if vault is not None:
                 vault.clear()
