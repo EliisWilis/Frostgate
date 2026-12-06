@@ -5,7 +5,12 @@ from __future__ import annotations
 import httpx
 import pytest
 
-from frostgate.routing.quota_radar import choose_available, observed_providers, record_result
+from frostgate.routing.quota_radar import (
+    ProviderRadar,
+    choose_available,
+    observed_providers,
+    record_result,
+)
 
 
 def test_unseen_provider_is_unavailable() -> None:
@@ -54,6 +59,20 @@ def test_observed_providers_snapshot_is_read_only() -> None:
     )
     sorted_names = [name for name, _a, _l in snapshot]
     assert sorted_names == sorted(sorted_names)
+
+
+def test_provider_radar_instances_are_isolated() -> None:
+    first = ProviderRadar()
+    second = ProviderRadar()
+    assert first.record_result("app-one-provider", 200, 12.0)
+    assert first.choose_available(["app-one-provider"]) == "app-one-provider"
+    assert second.choose_available(["app-one-provider"]) is None
+    assert second.observed_providers() == ()
+
+    assert second.record_result("app-two-provider", 200, 7.0)
+    first.clear()
+    assert first.observed_providers() == ()
+    assert second.choose_available(["app-two-provider"]) == "app-two-provider"
 
 
 class _FakeResponse:
@@ -138,6 +157,52 @@ async def test_capabilities_show_successful_provider_observation(
     assert {"provider": "groq", "available": True} in [
         {"provider": p["provider"], "available": p["available"]} for p in providers
     ]
+
+
+async def test_capabilities_radar_isolated_between_apps(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from frostgate.app import create_app
+    from frostgate.config import Settings
+
+    monkeypatch.setenv("FROSTGATE_GROQ_API_KEY", "groq-test-key")
+
+    def settings_for(path):
+        path.mkdir()
+        return Settings(
+            config_path=path / "config.yaml",
+            project_root=path,
+            provider="groq",
+            model="test",
+            allowed_domains=(),
+            privacyignore_rules=(),
+            max_request_bytes=16_384,
+            max_response_bytes=1_000_000,
+            audit_path=path / "audit.jsonl",
+            token_path=path / "token",
+            require_local_auth=False,
+            key_source="env",
+            registry_checks=False,
+            local_scan_enabled=False,
+            custom_provider_urls=(),
+            custom_models_urls=(),
+            custom_responses_urls=(),
+        )
+
+    first_app = create_app(settings_for(tmp_path / "first"), http_client=_FakeProvider())
+    first_app.state.http_client = _FakeProvider()
+    response = await _chat(
+        first_app, {"model": "test", "messages": [{"role": "user", "content": "hello"}]}
+    )
+    assert response.status_code == 200
+
+    second_app = create_app(settings_for(tmp_path / "second"), http_client=_FakeProvider())
+    second_app.state.http_client = _FakeProvider()
+    transport = httpx.ASGITransport(app=second_app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        cap = await client.get("/v1/frostgate/capabilities")
+    assert cap.status_code == 200
+    assert cap.json()["security"]["quota_radar"]["providers"] == []
 
 
 async def test_capabilities_show_failed_provider_observation(

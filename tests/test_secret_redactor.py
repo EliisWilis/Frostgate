@@ -51,6 +51,19 @@ def test_digest_auth_parameters_are_redacted() -> None:
     assert 'username="u"' not in redacted
 
 
+def test_digest_redaction_preserves_prose_after_parameter_list() -> None:
+    vault = SessionVault()
+    header = (
+        'Authorization: Digest username="u", response="deadbeef" '
+        "request completed successfully"
+    )
+    redacted, count = redact_text(header, vault)
+    assert count == 1
+    assert "deadbeef" not in redacted
+    assert 'username="u"' not in redacted
+    assert redacted.endswith("request completed successfully")
+
+
 def test_basic_word_in_prose_is_not_redacted() -> None:
     vault = SessionVault()
     redacted, count = redact_text("basic configuration is fine", vault)

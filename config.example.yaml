@@ -12,6 +12,10 @@ registry_checks: false
 # Bounded SQLite cache for opt-in package-registry checks (six-hour TTL).
 # Set to null to disable caching; used only when registry_checks is enabled.
 registry_cache_path: /home/your-user/.frostgate/registry-cache.sqlite
+# New-package age threshold (0 disables age-based findings; 404 checks remain enabled).
+registry_recent_days: 30
+# Optional exact package exceptions. Use pypi:name or npm:name; keep empty by default.
+registry_allowlist: []
 local_scan_enabled: false
 # Optional regex candidates for 16-digit values and Indonesian mobile numbers.
 # This is heuristic, may match unrelated values, and does not validate identity.
@@ -25,7 +29,8 @@ provenance_signing_enabled: false
 # Create with `frostgate provenance keygen`; must stay an owner-only file.
 provenance_key_path: /home/your-user/.frostgate/provenance-key
 # Optional bounded pre-forward timing jitter (milliseconds, 0-2000).
-# This is timing noise only; it never adds model-visible padding.
+# Timing noise only: it never adds model-visible padding and is not resistance
+# to traffic analysis; observers sampling requests can still infer timing.
 traffic_jitter_enabled: false
 traffic_jitter_min_ms: 0
 traffic_jitter_max_ms: 0

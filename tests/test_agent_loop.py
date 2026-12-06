@@ -7,6 +7,7 @@ from typing import Any
 import pytest
 
 from frostgate.agent.loop import run_agent_loop
+from frostgate.ingress.secret_redactor import SessionVault
 from frostgate.routing.privacy_router import ProviderRequestError
 
 
@@ -62,6 +63,44 @@ async def test_agent_loop_executes_read_only_tool_and_returns_answer(tmp_path: P
     tool_messages = [message for message in second_messages if message["role"] == "tool"]
     assert len(tool_messages) == 1
     assert json.loads(tool_messages[0]["content"])["content"] == "alpha needle\n"
+
+
+@pytest.mark.asyncio
+async def test_agent_loop_redacts_tool_output_into_shared_run_vault(tmp_path: Path) -> None:
+    secret = "api_key=abcdef0123456789SECRET"
+    (tmp_path / "notes.txt").write_text(secret, encoding="utf-8")
+    payloads: list[dict[str, Any]] = []
+
+    async def chat_fn(payload: dict[str, Any]) -> dict[str, Any]:
+        payloads.append(payload)
+        if len(payloads) == 1:
+            return _completion(
+                {
+                    "role": "assistant",
+                    "content": None,
+                    "tool_calls": [_tool_call("read_file", '{"path":"notes.txt"}')],
+                }
+            )
+        return _completion({"role": "assistant", "content": "Found a protected value."})
+
+    vault = SessionVault()
+    result = await run_agent_loop(
+        chat_fn,
+        model="test-model",
+        user_input="Read notes.txt",
+        root=tmp_path,
+        privacy_patterns=(),
+        max_steps=2,
+        max_file_bytes=200_000,
+        shared_vault=vault,
+    )
+
+    tool_messages = [message for message in payloads[1]["messages"] if message["role"] == "tool"]
+    tool_content = json.loads(tool_messages[0]["content"])["content"]
+    assert secret not in tool_content
+    assert "__FROSTGATE_SEC_001__" in tool_content
+    assert vault.resolve("__FROSTGATE_SEC_001__").endswith("abcdef0123456789SECRET")
+    assert result.status == "completed"
 
 
 @pytest.mark.asyncio

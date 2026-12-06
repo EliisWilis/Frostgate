@@ -64,7 +64,7 @@ from frostgate.routing.privacy_router import (
     forward_models,
     forward_responses,
 )
-from frostgate.routing.quota_radar import observed_providers, record_result
+from frostgate.routing.quota_radar import ProviderRadar
 from frostgate.routing.traffic_shaper import apply_jitter
 
 _SECRET_PLACEHOLDER_RE = re.compile(r"__FROSTGATE_SEC_\d{3,}__")
@@ -494,6 +494,7 @@ def create_app(
 ) -> FastAPI:
     """Create the app. Inject dependencies in tests; production pools HTTPX."""
     local_token = read_local_token(settings)
+    radar = ProviderRadar()
     provenance_key: bytes | None = None
     if settings.provenance_signing_enabled:
         if settings.provenance_key_path is None:
@@ -516,7 +517,7 @@ def create_app(
         This only feeds the read-only quota-radar state; it never changes
         routing, retries, or provider selection.
         """
-        record_result(settings.provider, status_code, latency_ms)
+        radar.record_result(settings.provider, status_code, latency_ms)
 
     async def summarize_eligible_text(content: str) -> str | None:
         """Summarize one eligible prompt string, returning None when unchanged."""
@@ -756,7 +757,11 @@ def create_app(
             return
         packages = extract_packages(output)
         findings = await check_packages(
-            output, client=app.state.http_client, cache=settings.registry_cache_path
+            output,
+            client=app.state.http_client,
+            cache=settings.registry_cache_path,
+            recent_days=settings.registry_recent_days,
+            allowlist=settings.registry_allowlist,
         )
         suspicious = [
             item
@@ -1059,7 +1064,7 @@ def create_app(
                         "failover": False,
                         "providers": [
                             {"provider": name, "available": available, "latency_ewma_ms": latency}
-                            for name, available, latency in observed_providers()
+                            for name, available, latency in radar.observed_providers()
                         ],
                     },
                     "egress_inspection": True,
@@ -1094,6 +1099,7 @@ def create_app(
                     }
                 },
             )
+        run_vault = SessionVault(ttl_seconds=180.0)
         try:
             result = await run_agent_loop(
                 _adapter_chat,
@@ -1107,6 +1113,8 @@ def create_app(
                     settings.credentialed_tools if settings.credentialed_tools_enabled else ()
                 ),
                 http_client=request.app.state.http_client,
+                shared_vault=run_vault,
+                include_indonesian_pii=settings.indonesian_pii_redaction_enabled,
             )
         except PolicyBlocked as exc:
             await _safe_audit(
@@ -1142,6 +1150,10 @@ def create_app(
                     }
                 },
             )
+        finally:
+            # Agent tool-output secrets remain placeholders in the response;
+            # this route intentionally does not restore them.
+            run_vault.clear()
         await _safe_audit(
             settings,
             event="agent_request",
@@ -1365,6 +1377,8 @@ def create_app(
                     combined_output,
                     client=request.app.state.http_client,
                     cache=settings.registry_cache_path,
+                    recent_days=settings.registry_recent_days,
+                    allowlist=settings.registry_allowlist,
                 )
                 suspicious = [
                     item
@@ -2223,6 +2237,8 @@ def create_app(
                     combined_output,
                     client=request.app.state.http_client,
                     cache=settings.registry_cache_path,
+                    recent_days=settings.registry_recent_days,
+                    allowlist=settings.registry_allowlist,
                 )
                 suspicious = [
                     item

@@ -22,14 +22,18 @@ _BEARER_PATTERN: Final[re.Pattern[str]] = re.compile(
     r"\bBearer\s+([A-Za-z0-9._~+/=-]{1,})", re.IGNORECASE
 )
 # Basic/Token/Negotiate carry a single opaque credential after the scheme word.
-# Digest carries several key="value" parameters; the whole remainder of the
-# header line is treated as credential material so no parameter is leaked.
+# Digest carries comma-separated key/value parameters. Capture only that
+# parameter list so unrelated prose later on the same line remains readable.
 _AUTH_CREDENTIAL_PATTERN: Final[re.Pattern[str]] = re.compile(
     r"\bauthorization\b\s*[:=]\s*(?:basic|token|negotiate)\s+([A-Za-z0-9._~+/=-]{1,})",
     re.IGNORECASE,
 )
 _DIGEST_CREDENTIAL_PATTERN: Final[re.Pattern[str]] = re.compile(
-    r"\bauthorization\b\s*[:=]\s*digest\s+([^\r\n]+)", re.IGNORECASE
+    r"\bauthorization\b\s*[:=]\s*digest\s+((?:"
+    r"[A-Za-z][A-Za-z0-9_-]*\s*=\s*(?:\"(?:\\.|[^\"\\])*\"|[^,\s]+)\s*"
+    r")(?:,\s*[A-Za-z][A-Za-z0-9_-]*\s*=\s*"
+    r"(?:\"(?:\\.|[^\"\\])*\"|[^,\s]+)\s*)*)",
+    re.IGNORECASE,
 )
 _NAMED_KV_PATTERN: Final[re.Pattern[str]] = re.compile(
     r"(?i)\b(?:api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|"

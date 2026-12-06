@@ -22,6 +22,7 @@ from frostgate.agent.outbound_tools import (
 )
 from frostgate.agent.tools import TOOL_NAMES, TOOL_SPECS, ToolError, execute_tool
 from frostgate.config import CredentialedToolConfig
+from frostgate.ingress.secret_redactor import SessionVault, redact_text
 from frostgate.routing.privacy_router import ProviderRequestError
 
 __all__ = ["AgentLoopResult", "run_agent_loop"]
@@ -108,6 +109,8 @@ async def run_agent_loop(
     max_file_bytes: int,
     outbound_tools: tuple[CredentialedToolConfig, ...] = (),
     http_client: Any = None,
+    shared_vault: SessionVault | None = None,
+    include_indonesian_pii: bool = False,
 ) -> AgentLoopResult:
     """Run a bounded read-only agent turn.
 
@@ -280,11 +283,18 @@ async def run_agent_loop(
                     outbound_blocked += 1
                 result = {"error": "tool failed safely"}
 
+            serialized = json.dumps(result, ensure_ascii=False, separators=(",", ":"))
+            if shared_vault is not None:
+                serialized, _ = redact_text(
+                    serialized,
+                    shared_vault,
+                    include_indonesian_pii=include_indonesian_pii,
+                )
             messages.append(
                 {
                     "role": "tool",
                     "tool_call_id": call_id,
-                    "content": json.dumps(result, ensure_ascii=False, separators=(",", ":")),
+                    "content": serialized,
                 }
             )
 

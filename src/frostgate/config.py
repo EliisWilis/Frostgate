@@ -106,6 +106,8 @@ class Settings:
     provenance_signing_enabled: bool = False
     provenance_key_path: Path | None = None
     registry_cache_path: Path | None = None
+    registry_recent_days: int = 30
+    registry_allowlist: tuple[str, ...] = ()
     traffic_jitter_enabled: bool = False
     traffic_jitter_min_ms: int = 0
     traffic_jitter_max_ms: int = 0
@@ -150,6 +152,8 @@ def default_config(home: Path | None = None) -> dict[str, Any]:
         "traffic_jitter_enabled": False,
         "traffic_jitter_min_ms": 0,
         "traffic_jitter_max_ms": 0,
+        "registry_recent_days": 30,
+        "registry_allowlist": [],
         "honey_token_enabled": False,
         "hybrid_summarize_enabled": False,
         "hybrid_summarize_model": "llama3.2",
@@ -587,18 +591,22 @@ def load_settings(config_path: str | os.PathLike[str] | None = None) -> Settings
             "ast_anonymize_identifiers must be a mapping of at most 512 entries"
         )
     identifiers: list[tuple[str, str]] = []
+    replacement_names: set[str] = set()
     for identifier_key, replacement in raw_identifiers.items():
         if (
             not isinstance(identifier_key, str)
-            or not identifier_key
-            or len(identifier_key) > 200
+            or not _AST_IDENTIFIER_RE.fullmatch(identifier_key)
             or not isinstance(replacement, str)
-            or not replacement
-            or len(replacement) > 200
+            or not _AST_IDENTIFIER_RE.fullmatch(replacement)
         ):
             raise ConfigurationError(
-                "ast_anonymize_identifiers must map non-empty bounded strings to non-empty bounded strings"
+                "ast_anonymize_identifiers keys and values must be valid identifiers"
             )
+        if replacement in replacement_names:
+            raise ConfigurationError(
+                "ast_anonymize_identifiers must not map multiple names to the same target"
+            )
+        replacement_names.add(replacement)
         identifiers.append((identifier_key, replacement))
     for key in ("max_request_bytes", "max_response_bytes"):
         if type(merged[key]) is not int or not 1024 <= merged[key] <= 64_000_000:
@@ -629,6 +637,34 @@ def load_settings(config_path: str | os.PathLike[str] | None = None) -> Settings
         not isinstance(registry_cache_raw, str) or not registry_cache_raw.strip()
     ):
         raise ConfigurationError("registry_cache_path must be a non-empty path string or null")
+    registry_recent_days = merged["registry_recent_days"]
+    if type(registry_recent_days) is not int or not 0 <= registry_recent_days <= 365:
+        raise ConfigurationError("registry_recent_days must be an integer between 0 and 365")
+    raw_registry_allowlist = merged["registry_allowlist"]
+    if not isinstance(raw_registry_allowlist, list) or len(raw_registry_allowlist) > 256:
+        raise ConfigurationError("registry_allowlist must be a list of at most 256 entries")
+    registry_allowlist: list[str] = []
+    for entry in raw_registry_allowlist:
+        if not isinstance(entry, str) or len(entry) > 256:
+            raise ConfigurationError("registry_allowlist entries must be bounded strings")
+        ecosystem, separator, package = entry.partition(":")
+        normalized: str | None = None
+        if separator and ecosystem == "pypi" and re.fullmatch(
+            r"[A-Za-z0-9](?:[A-Za-z0-9._-]{0,213})", package
+        ):
+            normalized = re.sub(r"[-_.]+", "-", package).lower()
+        elif separator and ecosystem == "npm":
+            candidate = package.lower()
+            if len(candidate) <= 214 and re.fullmatch(
+                r"(?:@[a-z0-9][a-z0-9._~-]{0,213}/)?[a-z0-9][a-z0-9._~-]{0,213}",
+                candidate,
+            ):
+                normalized = candidate
+        if normalized is None:
+            raise ConfigurationError(
+                "registry_allowlist entries must be valid pypi:name or npm:name identifiers"
+            )
+        registry_allowlist.append(f"{ecosystem}:{normalized}")
     return Settings(
         config_path=path,
         project_root=root,
@@ -664,6 +700,8 @@ def load_settings(config_path: str | os.PathLike[str] | None = None) -> Settings
             if registry_cache_raw is None
             else Path(os.path.abspath(Path(registry_cache_raw).expanduser()))
         ),
+        registry_recent_days=registry_recent_days,
+        registry_allowlist=tuple(dict.fromkeys(registry_allowlist)),
         traffic_jitter_enabled=merged["traffic_jitter_enabled"],
         traffic_jitter_min_ms=merged["traffic_jitter_min_ms"],
         traffic_jitter_max_ms=merged["traffic_jitter_max_ms"],

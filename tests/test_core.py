@@ -113,6 +113,36 @@ async def test_package_guard_uses_sqlite_cache_between_calls(tmp_path: Path):
     assert cache.exists()
 
 
+@pytest.mark.asyncio
+async def test_package_guard_allowlist_is_normalized_and_skips_registry_lookup():
+    class _Client:
+        calls = 0
+
+        async def get(self, *_args, **_kwargs):
+            self.calls += 1
+            raise AssertionError("allowlisted packages must not be queried")
+
+    client = _Client()
+    findings = await check_packages(
+        "pip install Example_Package", client=client, allowlist=("pypi:example-package",)
+    )
+    assert findings == []
+    assert client.calls == 0
+
+
+@pytest.mark.asyncio
+async def test_package_guard_passes_recent_days_to_checker(monkeypatch):
+    seen = []
+
+    async def capture(ref, client, path, recent_days):
+        seen.append(recent_days)
+        return None
+
+    monkeypatch.setattr("frostgate.egress.slopsquat_guard._check_one", capture)
+    assert await check_packages("pip install example-package", recent_days=7) == []
+    assert seen == [7]
+
+
 def test_default_registry_cache_path_is_configured(tmp_path: Path):
     import yaml
 
@@ -124,6 +154,27 @@ def test_default_registry_cache_path_is_configured(tmp_path: Path):
     config_path.write_text(yaml.safe_dump(config), encoding="utf-8")
     settings = load_settings(config_path)
     assert settings.registry_cache_path is None
+    assert settings.registry_recent_days == 30
+    assert settings.registry_allowlist == ()
+
+
+def test_registry_settings_are_validated_and_canonicalized(tmp_path: Path):
+    import yaml
+
+    config = default_config(tmp_path)
+    config["project_root"] = str(tmp_path)
+    config["registry_recent_days"] = 12
+    config["registry_allowlist"] = ["pypi:Example_Package", "npm:@Scope/Helper", "pypi:example-package"]
+    path = tmp_path / "config.yaml"
+    path.write_text(yaml.safe_dump(config), encoding="utf-8")
+    settings = load_settings(path)
+    assert settings.registry_recent_days == 12
+    assert settings.registry_allowlist == ("pypi:example-package", "npm:@scope/helper")
+
+    config["registry_allowlist"] = ["pypi:../unsafe"]
+    path.write_text(yaml.safe_dump(config), encoding="utf-8")
+    with pytest.raises(ConfigurationError):
+        load_settings(path)
 
 
 @pytest.mark.asyncio
@@ -674,6 +725,33 @@ def test_ast_anonymize_config_loads_and_validates(tmp_path: Path):
     config_path.write_text(yaml.safe_dump(config), encoding="utf-8")
     with pytest.raises(ConfigurationError, match="ast_anonymize_enabled"):
         load_settings(config_path)
+
+
+def test_ast_anonymize_config_rejects_duplicate_targets_and_allows_swaps(tmp_path: Path):
+    import yaml
+
+    config = default_config(tmp_path)
+    config["project_root"] = str(tmp_path)
+    config["ast_anonymize_enabled"] = True
+    config["ast_anonymize_identifiers"] = {
+        "first_name": "masked_name",
+        "second_name": "masked_name",
+    }
+    config_path = tmp_path / "config.yaml"
+    config_path.write_text(yaml.safe_dump(config), encoding="utf-8")
+    with pytest.raises(ConfigurationError, match="same target"):
+        load_settings(config_path)
+
+    config["ast_anonymize_identifiers"] = {
+        "first_name": "second_name",
+        "second_name": "first_name",
+    }
+    config_path.write_text(yaml.safe_dump(config), encoding="utf-8")
+    settings = load_settings(config_path)
+    assert set(settings.ast_anonymize_identifiers) == {
+        ("first_name", "second_name"),
+        ("second_name", "first_name"),
+    }
 
 
 def test_hybrid_summarize_config_loads_and_validates(tmp_path: Path):

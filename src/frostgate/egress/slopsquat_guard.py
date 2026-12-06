@@ -19,7 +19,7 @@ import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Any, Final
+from typing import Any, Final, Iterable
 
 __all__ = ["check_packages", "extract_packages"]
 
@@ -371,7 +371,9 @@ def _registry_url(ref: _PackageRef) -> str | None:
     return None
 
 
-async def _check_one(ref: _PackageRef, client: Any, path: str | None) -> dict[str, Any] | None:
+async def _check_one(
+    ref: _PackageRef, client: Any, path: str | None, recent_days: int
+) -> dict[str, Any] | None:
     url = _registry_url(ref)
     if url is None:
         return None
@@ -410,7 +412,7 @@ async def _check_one(ref: _PackageRef, client: Any, path: str | None) -> dict[st
             "package": ref.name,
             "reason": "verification_unavailable",
         }
-    if age_seconds >= _RECENT_DAYS * 24 * 60 * 60:
+    if recent_days <= 0 or age_seconds >= recent_days * 24 * 60 * 60:
         return None
     return {
         "ecosystem": ref.ecosystem,
@@ -421,18 +423,42 @@ async def _check_one(ref: _PackageRef, client: Any, path: str | None) -> dict[st
     }
 
 
-async def check_packages(text: str, client: Any = None, cache: Any = None) -> list[dict[str, Any]]:
+async def check_packages(
+    text: str,
+    client: Any = None,
+    cache: Any = None,
+    *,
+    recent_days: int = _RECENT_DAYS,
+    allowlist: Iterable[str] = (),
+) -> list[dict[str, Any]]:
     """Check extracted pip/npm/yarn package names against PyPI or npm asynchronously.
 
     Findings are emitted only for a verified registry 404 or an authoritative
-    creation timestamp under 30 days old. Registry origins are hard-coded; the
-    input is never interpreted as a URL, and package installation is never tried.
+    creation timestamp under ``recent_days``. Registry origins are hard-coded;
+    the input is never interpreted as a URL, and package installation is never tried.
     ``client`` may be an async HTTP client exposing ``get``. ``cache`` may be a
     SQLite database path; responses are cached for six hours. Network, malformed
     API responses, and unexpected checker errors surface as ``verification_unavailable``
     findings so callers can apply an explicit fail-closed policy. No payload is logged.
     """
-    refs = [ref for ref in _extract_refs(text) if ref.ecosystem in {"pypi", "npm"}]
+    if type(recent_days) is not int or not 0 <= recent_days <= 365:
+        raise ValueError("recent_days must be an integer between 0 and 365")
+    normalized_allowlist: set[tuple[str, str]] = set()
+    for entry in allowlist:
+        if not isinstance(entry, str):
+            continue
+        ecosystem, separator, package = entry.partition(":")
+        if not separator or ecosystem not in {"pypi", "npm"}:
+            continue
+        normalized = _normalize_name(ecosystem, package)
+        if normalized is not None:
+            normalized_allowlist.add((ecosystem, normalized))
+    refs = [
+        ref
+        for ref in _extract_refs(text)
+        if ref.ecosystem in {"pypi", "npm"}
+        and (ref.ecosystem, ref.name) not in normalized_allowlist
+    ]
     if not refs:
         return []
     path = _cache_path(cache)
@@ -440,7 +466,7 @@ async def check_packages(text: str, client: Any = None, cache: Any = None) -> li
 
     async def bounded_check(ref: _PackageRef) -> dict[str, Any] | None:
         async with semaphore:
-            return await _check_one(ref, client, path)
+            return await _check_one(ref, client, path, recent_days)
 
     results = await asyncio.gather(*(bounded_check(ref) for ref in refs), return_exceptions=True)
     findings: list[dict[str, Any]] = []
