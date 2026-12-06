@@ -64,6 +64,9 @@ a2a_enabled: false
 agentic_enabled: false
 agentic_max_steps: 6
 agentic_max_file_bytes: 200000
+# block_unsafe restores secrets only in ordinary prose; unsafe command/URL/header
+# contexts are withheld. Use placeholder_only to never restore secrets.
+agent_restore_secrets_mode: block_unsafe
 # Optional fixed-destination HTTPS GET operations; disabled by default.
 # Credentials come from FROSTGATE_TOOL_* environment variables, never YAML.
 credentialed_tools_enabled: false

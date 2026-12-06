@@ -363,6 +363,7 @@ def doctor_command(
     report.append("mcp=" + _safe_bool(settings.mcp_enabled))
     report.append("a2a=" + _safe_bool(settings.a2a_enabled))
     report.append("agentic=" + _safe_bool(settings.agentic_enabled))
+    report.append("agent_restore_secrets_mode=" + settings.agent_restore_secrets_mode)
     report.append("audit_events=" + str(len(read_events(settings.audit_path, limit=500))))
     # Egress firewall self-check on fixed, non-secret fixtures.
     self_check = bool(

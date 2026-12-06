@@ -139,6 +139,7 @@ def test_doctor_reports_metadata_only_without_secrets(
     assert "Frostgate doctor report" in output
     assert "provider=openrouter" in output
     assert "local_auth=true" in output
+    assert "agent_restore_secrets_mode=block_unsafe" in output
     assert "egress_self_check=pass" in output
     assert "audit_events=" in output
     assert str(root) not in output

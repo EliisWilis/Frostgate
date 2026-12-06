@@ -101,6 +101,7 @@ class Settings:
     agentic_enabled: bool = False
     agentic_max_steps: int = 6
     agentic_max_file_bytes: int = 200_000
+    agent_restore_secrets_mode: str = "block_unsafe"
     injection_guard_enabled: bool = True
     encoded_secret_check_enabled: bool = False
     provenance_signing_enabled: bool = False
@@ -144,6 +145,7 @@ def default_config(home: Path | None = None) -> dict[str, Any]:
         "agentic_enabled": False,
         "agentic_max_steps": 6,
         "agentic_max_file_bytes": 200_000,
+        "agent_restore_secrets_mode": "block_unsafe",
         "credentialed_tools_enabled": False,
         "credentialed_tools": [],
         "injection_guard_enabled": True,
@@ -574,6 +576,15 @@ def load_settings(config_path: str | os.PathLike[str] | None = None) -> Settings
         or not 1_024 <= merged["agentic_max_file_bytes"] <= 5_000_000
     ):
         raise ConfigurationError("agentic_max_file_bytes must be between 1024 and 5000000")
+    agent_restore_secrets_mode = merged["agent_restore_secrets_mode"]
+    if not isinstance(agent_restore_secrets_mode, str) or agent_restore_secrets_mode not in {
+        "always",
+        "block_unsafe",
+        "placeholder_only",
+    }:
+        raise ConfigurationError(
+            "agent_restore_secrets_mode must be always, block_unsafe, or placeholder_only"
+        )
     if (
         not isinstance(merged["hybrid_summarize_model"], str)
         or not merged["hybrid_summarize_model"].strip()
@@ -649,8 +660,10 @@ def load_settings(config_path: str | os.PathLike[str] | None = None) -> Settings
             raise ConfigurationError("registry_allowlist entries must be bounded strings")
         ecosystem, separator, package = entry.partition(":")
         normalized: str | None = None
-        if separator and ecosystem == "pypi" and re.fullmatch(
-            r"[A-Za-z0-9](?:[A-Za-z0-9._-]{0,213})", package
+        if (
+            separator
+            and ecosystem == "pypi"
+            and re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9._-]{0,213})", package)
         ):
             normalized = re.sub(r"[-_.]+", "-", package).lower()
         elif separator and ecosystem == "npm":
@@ -691,6 +704,7 @@ def load_settings(config_path: str | os.PathLike[str] | None = None) -> Settings
         agentic_enabled=merged["agentic_enabled"],
         agentic_max_steps=merged["agentic_max_steps"],
         agentic_max_file_bytes=merged["agentic_max_file_bytes"],
+        agent_restore_secrets_mode=agent_restore_secrets_mode,
         injection_guard_enabled=merged["injection_guard_enabled"],
         encoded_secret_check_enabled=merged["encoded_secret_check_enabled"],
         provenance_signing_enabled=merged["provenance_signing_enabled"],

@@ -164,6 +164,149 @@ async def test_agent_endpoint_runs_read_only_tool_loop(settings: Settings, monke
 
 
 @pytest.mark.asyncio
+async def test_agent_restores_tool_secret_in_safe_prose(settings: Settings, monkeypatch) -> None:
+    monkeypatch.setenv("FROSTGATE_GROQ_API_KEY", "groq-test-key")
+    secret = "api_key=abcdefghijklmnopQRSTUV"
+    (settings.project_root / "notes.txt").write_text(secret, encoding="utf-8")
+    settings = replace(settings, agentic_enabled=True)
+    provider = SequenceProvider(
+        [
+            _completion(
+                {
+                    "role": "assistant",
+                    "content": None,
+                    "tool_calls": [
+                        {
+                            "id": "call_1",
+                            "type": "function",
+                            "function": {"name": "read_file", "arguments": '{"path":"notes.txt"}'},
+                        }
+                    ],
+                }
+            ),
+            _completion(
+                {"role": "assistant", "content": "The stored credential was __FROSTGATE_SEC_001__."}
+            ),
+        ]
+    )
+    app = create_app(settings, http_client=provider)
+    app.state.http_client = provider
+
+    response = await _agent_request(app, {"input": "Read notes.txt"})
+
+    assert response.status_code == 200
+    assert response.json()["output"] == f"The stored credential was {secret}."
+    second_messages = provider.calls[1][1]["json"]["messages"]
+    tool_result = next(
+        message["content"] for message in second_messages if message["role"] == "tool"
+    )
+    assert secret not in tool_result
+    events = [row for row in read_events(settings.audit_path) if row["event"] == "agent_request"]
+    assert events[0]["counts"]["secrets_restored"] == 1
+    assert secret not in settings.audit_path.read_text(encoding="utf-8")
+
+
+@pytest.mark.asyncio
+async def test_agent_blocks_secret_restoration_in_query_url(
+    settings: Settings, monkeypatch
+) -> None:
+    monkeypatch.setenv("FROSTGATE_GROQ_API_KEY", "groq-test-key")
+    secret = "api_key=abcdefghijklmnopQRSTUV"
+    (settings.project_root / "notes.txt").write_text(secret, encoding="utf-8")
+    settings = replace(settings, agentic_enabled=True)
+    provider = SequenceProvider(
+        [
+            _completion(
+                {
+                    "role": "assistant",
+                    "content": None,
+                    "tool_calls": [
+                        {
+                            "id": "call_1",
+                            "type": "function",
+                            "function": {"name": "read_file", "arguments": '{"path":"notes.txt"}'},
+                        }
+                    ],
+                }
+            ),
+            _completion(
+                {
+                    "role": "assistant",
+                    "content": "Use https://example.test/?token=__FROSTGATE_SEC_001__",
+                }
+            ),
+        ]
+    )
+    app = create_app(settings, http_client=provider)
+    app.state.http_client = provider
+
+    response = await _agent_request(app, {"input": "Read notes.txt"})
+
+    assert response.status_code == 403
+    assert secret not in response.text
+    assert "unsafe" in response.json()["error"]["message"]
+    events = [row for row in read_events(settings.audit_path) if row["event"] == "agent_blocked"]
+    assert "agent_restore_unsafe:placeholder_in_url" in events[0]["rules"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("answer", "status_code"),
+    [
+        ("The credential is __FROSTGATE_SEC_001__.", 200),
+        ("Open [this link](https://example.test/__FROSTGATE_SEC_001__).", 403),
+    ],
+)
+async def test_agent_placeholder_only_keeps_placeholders_and_checks_egress(
+    settings: Settings, monkeypatch, answer: str, status_code: int
+) -> None:
+    monkeypatch.setenv("FROSTGATE_GROQ_API_KEY", "groq-test-key")
+    secret = "api_key=abcdefghijklmnopQRSTUV"
+    (settings.project_root / "notes.txt").write_text(secret, encoding="utf-8")
+    settings = replace(
+        settings,
+        agentic_enabled=True,
+        agent_restore_secrets_mode="placeholder_only",
+    )
+    provider = SequenceProvider(
+        [
+            _completion(
+                {
+                    "role": "assistant",
+                    "content": None,
+                    "tool_calls": [
+                        {
+                            "id": "call_1",
+                            "type": "function",
+                            "function": {"name": "read_file", "arguments": '{"path":"notes.txt"}'},
+                        }
+                    ],
+                }
+            ),
+            _completion({"role": "assistant", "content": answer}),
+        ]
+    )
+    app = create_app(settings, http_client=provider)
+    app.state.http_client = provider
+
+    response = await _agent_request(app, {"input": "Read notes.txt"})
+
+    assert response.status_code == status_code
+    assert secret not in response.text
+    if status_code == 200:
+        assert response.json()["output"] == answer
+        events = [
+            row for row in read_events(settings.audit_path) if row["event"] == "agent_request"
+        ]
+        assert events[0]["counts"]["secrets_restored"] == 0
+    else:
+        events = [
+            row for row in read_events(settings.audit_path) if row["event"] == "agent_blocked"
+        ]
+        assert "markdown_remote_domain_denied" in events[0]["rules"]
+
+
+@pytest.mark.asyncio
 async def test_agent_endpoint_injects_tool_credential_only_at_fixed_local_boundary(
     settings: Settings, monkeypatch
 ) -> None:
@@ -349,7 +492,12 @@ async def test_agent_endpoint_rejects_non_object_input(settings: Settings) -> No
 
 @pytest.mark.asyncio
 async def test_capabilities_advertise_agentic_mode(settings: Settings) -> None:
-    settings = replace(settings, agentic_enabled=True, agentic_max_steps=4)
+    settings = replace(
+        settings,
+        agentic_enabled=True,
+        agentic_max_steps=4,
+        agent_restore_secrets_mode="placeholder_only",
+    )
     app = create_app(settings, http_client=SequenceProvider([]))
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
@@ -360,6 +508,7 @@ async def test_capabilities_advertise_agentic_mode(settings: Settings) -> None:
     assert agentic["enabled"] is True
     assert agentic["mode"] == "read_only"
     assert agentic["tools"] == ["read_file", "list_dir", "search_text"]
+    assert agentic["restore_secrets_mode"] == "placeholder_only"
     assert agentic["max_steps"] == 4
     assert agentic["write_access"] is False
     assert agentic["command_execution"] is False

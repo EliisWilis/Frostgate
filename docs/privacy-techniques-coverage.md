@@ -12,7 +12,7 @@ Pola angka hanya mengidentifikasi bentuk kandidat. Pola 16 digit bukan pemeriksa
 
 ### 2. Tokenisasi reversibel dan pseudonimisasi
 
-**Status: parsial dan aktif untuk pola yang terdeteksi.** `SessionVault` mengganti nilai terdeteksi dengan placeholder berurutan yang hanya berlaku untuk request tersebut; placeholder yang sama dapat dipulihkan setelah inspeksi keluaran. Tes sintetis memeriksa round-trip.
+**Status: parsial dan aktif untuk pola yang terdeteksi.** `SessionVault` mengganti nilai terdeteksi dengan placeholder berurutan yang hanya berlaku untuk request tersebut; placeholder yang sama dapat dipulihkan setelah inspeksi keluaran. Pada endpoint agent, `agent_restore_secrets_mode` default `block_unsafe` hanya memulihkan placeholder di teks biasa dan memblokir URL, perintah, header, query, atau pengaturan environment yang dikenali guard. `placeholder_only` tidak memulihkan nilai, sedangkan `always` melewati guard konteks tersebut tetapi tetap menjalankan inspeksi egress akhir. Tes sintetis memeriksa pemulihan, blokir URL/query, dan metadata audit tanpa secret.
 
 Ini adalah pseudonimisasi, bukan anonimisasi. Kunci pemetaan tetap berada di memori proses selama request dan `clear()` hanya menghapus referensi Python. Hal ini tidak menjamin penghapusan fisik memori, RAM-only, perlindungan dari swap, atau perlindungan terhadap dump proses. Teknik ini juga tidak dapat memulihkan nilai jika model mengubah atau menghilangkan placeholder.
 
@@ -64,7 +64,7 @@ Generator ini bukan sistem statistik, bukan de-identifikasi, dan tidak memberi j
 
 ### 11. Proxy privasi hybrid lokal-cloud
 
-**Status: parsial; summarizer lokal terhubung pada sebagian jalur.** Saat diaktifkan, ringkasan loopback Ollama dipanggil untuk pesan user terakhir yang melewati ambang karakter pada Chat dan adapter yang diterjemahkan. Local Ollama menerima teks masukan yang sudah melewati redaksi Frostgate. Responses dan jalur Anthropic/Gemini native langsung belum menggunakan summarizer ini.
+**Status: parsial; summarizer lokal aktif untuk satu pesan user terakhir pada jalur yang didukung.** Saat diaktifkan, ringkasan loopback Ollama dipanggil untuk teks user terakhir yang melewati ambang karakter pada Chat Completions, Responses, serta adapter Anthropic/Gemini yang aktif. Local Ollama menerima teks masukan yang sudah melewati redaksi Frostgate. Pengaturan `hybrid_summarize_scope` dan mode `all` belum diterapkan; summarizer tidak merangkum seluruh riwayat, pesan system, atau output tool.
 
 Perubahan ini menetapkan `hybrid_summarize_fail_closed: true` secara default. Jika teks memenuhi ambang tetapi Ollama gagal, mengembalikan ringkasan kosong/sama, atau mengembalikan teks yang lebih panjang, request diblokir sebelum provider dipanggil. Mengubah opsi ke `false` secara eksplisit mengizinkan teks asli diteruskan. Prompt pendek tetap diteruskan tanpa ringkasan. Ringkasan lokal dapat menghilangkan batasan penting atau mengubah makna, dan loopback bukan jaminan privasi terhadap proses lokal lain. [7]
 

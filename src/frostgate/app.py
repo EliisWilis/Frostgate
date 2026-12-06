@@ -24,6 +24,7 @@ from frostgate.egress.egress_firewall import (
     inspect_sse_frames,
 )
 from frostgate.egress.encoded_secret_guard import find_encoded_secrets
+from frostgate.egress.placeholder_context_guard import find_unsafe_placeholder_contexts
 from frostgate.egress.provenance import (
     load_key,
     provenance_header,
@@ -1034,6 +1035,7 @@ def create_app(
                             if settings.credentialed_tools_enabled
                             else 0
                         ),
+                        "restore_secrets_mode": settings.agent_restore_secrets_mode,
                         "max_steps": settings.agentic_max_steps,
                         "max_file_bytes": settings.agentic_max_file_bytes,
                         "write_access": False,
@@ -1100,6 +1102,7 @@ def create_app(
                 },
             )
         run_vault = SessionVault(ttl_seconds=180.0)
+        secrets_restored = 0
         try:
             result = await run_agent_loop(
                 _adapter_chat,
@@ -1116,6 +1119,47 @@ def create_app(
                 shared_vault=run_vault,
                 include_indonesian_pii=settings.indonesian_pii_redaction_enabled,
             )
+            if settings.agent_restore_secrets_mode != "placeholder_only":
+                unsafe_contexts = find_unsafe_placeholder_contexts(result.text)
+                if unsafe_contexts and settings.agent_restore_secrets_mode == "block_unsafe":
+                    raise PolicyBlocked(
+                        [f"agent_restore_unsafe:{rule}" for rule in unsafe_contexts],
+                        public_message=(
+                            "The agent answer places a redacted secret in an unsafe "
+                            "command, URL, header, or environment setting."
+                        ),
+                    )
+            if settings.encoded_secret_check_enabled:
+                encoded_findings = find_encoded_secrets(result.text, run_vault.secret_values())
+                if encoded_findings:
+                    raise PolicyBlocked(
+                        sorted(
+                            {
+                                str(item.get("rule", "encoded_secret_output"))
+                                for item in encoded_findings
+                            }
+                        )
+                    )
+            if settings.agent_restore_secrets_mode != "placeholder_only":
+                mapping = {
+                    match.group(0): secret
+                    for match in _SECRET_PLACEHOLDER_RE.finditer(result.text)
+                    if (secret := run_vault.resolve(match.group(0))) is not None
+                }
+                restored_text, restore_counts = reconstruct(result.text, vault=mapping, canaries=())
+                secrets_restored = restore_counts["vault_restored"]
+            else:
+                restored_text = result.text
+            findings = inspect_final_output(
+                restored_text,
+                settings.allowed_domains,
+                reconstructed=settings.agent_restore_secrets_mode != "placeholder_only",
+            )
+            if findings:
+                raise PolicyBlocked(
+                    sorted({str(item.get("rule", "egress_policy_block")) for item in findings})
+                )
+            result.text = restored_text
         except PolicyBlocked as exc:
             await _safe_audit(
                 settings,
@@ -1151,8 +1195,6 @@ def create_app(
                 },
             )
         finally:
-            # Agent tool-output secrets remain placeholders in the response;
-            # this route intentionally does not restore them.
             run_vault.clear()
         await _safe_audit(
             settings,
@@ -1166,6 +1208,7 @@ def create_app(
                 "credentialed_tool_calls": result.credentialed_tool_calls,
                 "credentialed_tool_blocked": result.credentialed_tool_blocked,
                 "credentialed_tool_secret_blocks": result.credentialed_tool_secret_blocks,
+                "secrets_restored": secrets_restored,
                 "input_chars": len(payload["input"]),
                 "output_chars": len(result.text),
             },

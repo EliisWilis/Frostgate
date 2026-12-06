@@ -54,8 +54,7 @@ def test_digest_auth_parameters_are_redacted() -> None:
 def test_digest_redaction_preserves_prose_after_parameter_list() -> None:
     vault = SessionVault()
     header = (
-        'Authorization: Digest username="u", response="deadbeef" '
-        "request completed successfully"
+        'Authorization: Digest username="u", response="deadbeef" request completed successfully'
     )
     redacted, count = redact_text(header, vault)
     assert count == 1

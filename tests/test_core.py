@@ -164,7 +164,11 @@ def test_registry_settings_are_validated_and_canonicalized(tmp_path: Path):
     config = default_config(tmp_path)
     config["project_root"] = str(tmp_path)
     config["registry_recent_days"] = 12
-    config["registry_allowlist"] = ["pypi:Example_Package", "npm:@Scope/Helper", "pypi:example-package"]
+    config["registry_allowlist"] = [
+        "pypi:Example_Package",
+        "npm:@Scope/Helper",
+        "pypi:example-package",
+    ]
     path = tmp_path / "config.yaml"
     path.write_text(yaml.safe_dump(config), encoding="utf-8")
     settings = load_settings(path)
@@ -823,6 +827,7 @@ def test_agentic_config_loads_and_validates(tmp_path: Path):
     assert settings.agentic_enabled is True
     assert settings.agentic_max_steps == 4
     assert settings.agentic_max_file_bytes == 4096
+    assert settings.agent_restore_secrets_mode == "block_unsafe"
 
     config["agentic_max_steps"] = 0
     config_path.write_text(yaml.safe_dump(config), encoding="utf-8")
@@ -833,4 +838,10 @@ def test_agentic_config_loads_and_validates(tmp_path: Path):
     config["agentic_max_file_bytes"] = 1024 * 1024 * 1024
     config_path.write_text(yaml.safe_dump(config), encoding="utf-8")
     with pytest.raises(ConfigurationError, match="agentic_max_file_bytes"):
+        load_settings(config_path)
+
+    config["agentic_max_file_bytes"] = 4096
+    config["agent_restore_secrets_mode"] = ["placeholder_only"]
+    config_path.write_text(yaml.safe_dump(config), encoding="utf-8")
+    with pytest.raises(ConfigurationError, match="agent_restore_secrets_mode"):
         load_settings(config_path)
