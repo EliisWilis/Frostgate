@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -197,7 +198,7 @@ async def test_mcp_notifications_and_invalid_requests(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_mcp_http_requires_local_token(tmp_path: Path) -> None:
-    settings = make_settings(tmp_path, require_local_auth=True)
+    settings = replace(make_settings(tmp_path, require_local_auth=True), mcp_enabled=True)
     app = create_app(settings, http_client=object())
     denied = await post_mcp(app, {"jsonrpc": "2.0", "id": 1, "method": "ping"})
     assert denied.status_code == 401
@@ -208,6 +209,15 @@ async def test_mcp_http_requires_local_token(tmp_path: Path) -> None:
     )
     assert allowed.status_code == 200
     assert allowed.json()["result"] == {}
+
+
+@pytest.mark.asyncio
+async def test_mcp_http_is_not_found_when_disabled(tmp_path: Path) -> None:
+    settings = make_settings(tmp_path, require_local_auth=False)
+    app = create_app(settings, http_client=object())
+    response = await post_mcp(app, {"jsonrpc": "2.0", "id": 1, "method": "ping"})
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Not Found"}
 
 
 @pytest.mark.asyncio

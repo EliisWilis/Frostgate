@@ -253,6 +253,91 @@ async def test_gemini_generate_content_uses_fixed_native_path_and_provider_key(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("protocol", ["anthropic", "gemini"])
+async def test_native_protocols_summarize_last_user_text_without_changing_shape(
+    base_settings, monkeypatch, protocol
+):
+    async def summarize(*_args, **_kwargs):
+        return "brief summary"
+
+    monkeypatch.setattr("frostgate.app.summarize_locally", summarize)
+    monkeypatch.setenv("FROSTGATE_ANTHROPIC_API_KEY", "anthropic-upstream-key")
+    monkeypatch.setenv("FROSTGATE_GOOGLE_API_KEY", "google-upstream-key")
+    settings = replace(
+        base_settings,
+        hybrid_summarize_enabled=True,
+        hybrid_summarize_min_chars=50,
+    )
+    long_text = "long user prompt " * 20
+    if protocol == "anthropic":
+        body = {
+            "type": "message",
+            "id": "msg_test",
+            "role": "assistant",
+            "model": "claude-test",
+            "content": [{"type": "text", "text": "Safe answer"}],
+            "stop_reason": "end_turn",
+        }
+        payload = {
+            "model": "claude-test",
+            "max_tokens": 100,
+            "messages": [{"role": "user", "content": long_text}],
+        }
+        endpoint = "/v1/messages"
+    else:
+        body = {"candidates": [{"content": {"role": "model", "parts": [{"text": "Safe answer"}]}}]}
+        payload = {"contents": [{"role": "user", "parts": [{"text": long_text}]}]}
+        endpoint = "/v1beta/models/gemini-test:generateContent"
+    provider = NativeProvider(json.dumps(body).encode(), "application/json")
+    response = await _post(_app(settings, provider), endpoint, payload)
+
+    assert response.status_code == 200, response.text
+    forwarded = provider.calls[0][2]["json"]
+    if protocol == "anthropic":
+        assert forwarded["messages"][0]["content"] == "brief summary"
+    else:
+        assert forwarded["contents"][0]["parts"][0]["text"] == "brief summary"
+    assert forwarded.get("messages", forwarded.get("contents"))
+    audit = json.loads(settings.audit_path.read_text(encoding="utf-8").splitlines()[0])
+    assert audit["counts"]["messages_summarized"] == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("protocol", ["anthropic", "gemini"])
+async def test_native_protocols_fail_closed_when_summary_is_unavailable(
+    base_settings, monkeypatch, protocol
+):
+    async def no_summary(*_args, **_kwargs):
+        return None
+
+    monkeypatch.setattr("frostgate.app.summarize_locally", no_summary)
+    monkeypatch.setenv("FROSTGATE_ANTHROPIC_API_KEY", "anthropic-upstream-key")
+    monkeypatch.setenv("FROSTGATE_GOOGLE_API_KEY", "google-upstream-key")
+    settings = replace(
+        base_settings,
+        hybrid_summarize_enabled=True,
+        hybrid_summarize_min_chars=50,
+        hybrid_summarize_fail_closed=True,
+    )
+    long_text = "long user prompt " * 20
+    if protocol == "anthropic":
+        endpoint = "/v1/messages"
+        payload = {
+            "model": "claude-test",
+            "max_tokens": 100,
+            "messages": [{"role": "user", "content": long_text}],
+        }
+    else:
+        endpoint = "/v1beta/models/gemini-test:generateContent"
+        payload = {"contents": [{"role": "user", "parts": [{"text": long_text}]}]}
+    provider = NativeProvider(b"{}", "application/json")
+    response = await _post(_app(settings, provider), endpoint, payload)
+    assert response.status_code == 403
+    assert response.json()["error"]["rules"] == ["hybrid_summarizer_unavailable"]
+    assert provider.calls == []
+
+
+@pytest.mark.asyncio
 async def test_gemini_stream_is_buffered_checked_and_replayed_as_native_sse(
     base_settings, monkeypatch
 ):

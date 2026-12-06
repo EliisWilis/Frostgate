@@ -518,6 +518,35 @@ def create_app(
         """
         record_result(settings.provider, status_code, latency_ms)
 
+    async def summarize_eligible_text(content: str) -> str | None:
+        """Summarize one eligible prompt string, returning None when unchanged."""
+        if not settings.hybrid_summarize_enabled:
+            return None
+        if len(content) < settings.hybrid_summarize_min_chars:
+            return None
+        summary = await summarize_locally(
+            content,
+            enabled=True,
+            model=settings.hybrid_summarize_model,
+            client=app.state.http_client,
+        )
+        if (
+            isinstance(summary, str)
+            and summary
+            and summary != content
+            and len(summary) <= len(content)
+        ):
+            return summary
+        if settings.hybrid_summarize_fail_closed:
+            raise PolicyBlocked(
+                ["hybrid_summarizer_unavailable"],
+                public_message=(
+                    "Local prompt summarization failed; request blocked by "
+                    "the configured fail-closed policy"
+                ),
+            )
+        return None
+
     async def maybe_summarize_last_user(clean_payload: dict[str, Any]) -> int:
         """Replace the last string user message with a local loopback summary.
 
@@ -539,31 +568,81 @@ def create_app(
                 and isinstance(message.get("content"), str)
             ):
                 content = message["content"]
-                if len(content) < settings.hybrid_summarize_min_chars:
-                    break
-                summary = await summarize_locally(
-                    content,
-                    enabled=True,
-                    model=settings.hybrid_summarize_model,
-                    client=app.state.http_client,
-                )
-                if (
-                    isinstance(summary, str)
-                    and summary
-                    and summary != content
-                    and len(summary) <= len(content)
-                ):
+                summary = await summarize_eligible_text(content)
+                if summary is not None:
                     message["content"] = summary
                     return 1
-                if settings.hybrid_summarize_fail_closed:
-                    raise PolicyBlocked(
-                        ["hybrid_summarizer_unavailable"],
-                        public_message=(
-                            "Local prompt summarization failed; request blocked by "
-                            "the configured fail-closed policy"
-                        ),
-                    )
                 break
+        return 0
+
+    async def maybe_summarize_protocol_input(payload: dict[str, Any], protocol: str) -> int:
+        """Summarize the last user text without changing protocol payload structure."""
+        if not settings.hybrid_summarize_enabled:
+            return 0
+        if protocol == "responses":
+            items = payload.get("input")
+            if isinstance(items, str):
+                summary = await summarize_eligible_text(items)
+                if summary is not None:
+                    payload["input"] = summary
+                    return 1
+                return 0
+            if isinstance(items, list):
+                for item in reversed(items):
+                    if not isinstance(item, dict) or item.get("role", "user") != "user":
+                        continue
+                    content = item.get("content")
+                    if isinstance(content, str):
+                        summary = await summarize_eligible_text(content)
+                        if summary is not None:
+                            item["content"] = summary
+                            return 1
+                        return 0
+                    if isinstance(content, list):
+                        for block in reversed(content):
+                            if isinstance(block, dict) and isinstance(block.get("text"), str):
+                                summary = await summarize_eligible_text(block["text"])
+                                if summary is not None:
+                                    block["text"] = summary
+                                    return 1
+                                return 0
+                return 0
+        elif protocol == "anthropic":
+            messages = payload.get("messages")
+            if isinstance(messages, list):
+                for message in reversed(messages):
+                    if not isinstance(message, dict) or message.get("role") != "user":
+                        continue
+                    content = message.get("content")
+                    if isinstance(content, str):
+                        summary = await summarize_eligible_text(content)
+                        if summary is not None:
+                            message["content"] = summary
+                            return 1
+                        return 0
+                    if isinstance(content, list):
+                        for block in reversed(content):
+                            if isinstance(block, dict) and isinstance(block.get("text"), str):
+                                summary = await summarize_eligible_text(block["text"])
+                                if summary is not None:
+                                    block["text"] = summary
+                                    return 1
+                                return 0
+        elif protocol == "gemini":
+            contents = payload.get("contents")
+            if isinstance(contents, list):
+                for content in reversed(contents):
+                    if not isinstance(content, dict) or content.get("role") != "user":
+                        continue
+                    parts = content.get("parts")
+                    if isinstance(parts, list):
+                        for part in reversed(parts):
+                            if isinstance(part, dict) and isinstance(part.get("text"), str):
+                                summary = await summarize_eligible_text(part["text"])
+                                if summary is not None:
+                                    part["text"] = summary
+                                    return 1
+                                return 0
         return 0
 
     def provenance_headers(
@@ -799,6 +878,8 @@ def create_app(
     @app.post("/mcp")
     async def mcp(request: Request) -> Response:
         """Serve the read-only MCP surface over authenticated Streamable HTTP."""
+        if not settings.mcp_enabled:
+            return JSONResponse(status_code=404, content={"detail": "Not Found"})
         denied = await require_local_auth(request)
         if denied:
             return denied
@@ -1733,6 +1814,7 @@ def create_app(
             clean_payload, vault, _redacted_count, _injection_removed = _secure_native_ingress(
                 payload
             )
+            summarized_count = await maybe_summarize_protocol_input(clean_payload, "anthropic")
             prompt = "\n".join(_all_strings(clean_payload))
             await apply_traffic_jitter()
             result = await forward_anthropic_messages(
@@ -1776,7 +1858,10 @@ def create_app(
                     event="anthropic_request",
                     outcome="allowed",
                     provider="anthropic",
-                    counts={"secrets_redacted": _redacted_count},
+                    counts={
+                        "secrets_redacted": _redacted_count,
+                        "messages_summarized": summarized_count,
+                    },
                     latency_ms=int((time.monotonic() - started) * 1000),
                 )
                 return Response(
@@ -1812,7 +1897,10 @@ def create_app(
                 event="anthropic_request",
                 outcome="allowed",
                 provider="anthropic",
-                counts={"secrets_redacted": _redacted_count},
+                counts={
+                    "secrets_redacted": _redacted_count,
+                    "messages_summarized": summarized_count,
+                },
                 latency_ms=int((time.monotonic() - started) * 1000),
             )
             return JSONResponse(content=replay, headers=provenance_headers(body=replay))
@@ -1875,6 +1963,7 @@ def create_app(
             clean_payload, vault, redacted_count, _injection_removed = _secure_native_ingress(
                 payload
             )
+            summarized_count = await maybe_summarize_protocol_input(clean_payload, "gemini")
             prompt = "\n".join(_all_strings(clean_payload))
             stream = request.url.path.endswith(":streamGenerateContent")
             await apply_traffic_jitter()
@@ -1917,7 +2006,10 @@ def create_app(
                     event="gemini_request",
                     outcome="allowed",
                     provider="google",
-                    counts={"secrets_redacted": redacted_count},
+                    counts={
+                        "secrets_redacted": redacted_count,
+                        "messages_summarized": summarized_count,
+                    },
                     latency_ms=int((time.monotonic() - started) * 1000),
                 )
                 return Response(
@@ -1945,7 +2037,10 @@ def create_app(
                 event="gemini_request",
                 outcome="allowed",
                 provider="google",
-                counts={"secrets_redacted": redacted_count},
+                counts={
+                    "secrets_redacted": redacted_count,
+                    "messages_summarized": summarized_count,
+                },
                 latency_ms=int((time.monotonic() - started) * 1000),
             )
             return JSONResponse(content=restored, headers=provenance_headers(body=restored))
@@ -2015,6 +2110,7 @@ def create_app(
                 return value
 
             clean_payload = _transform_strings(copy.deepcopy(payload), redact)
+            summarized_count = await maybe_summarize_protocol_input(clean_payload, "responses")
             key = resolve_provider_key(settings)
             if not key:
                 raise ProviderRequestError(
@@ -2158,6 +2254,7 @@ def create_app(
                         "secrets_restored": restore_count,
                         "injection_removed": injection_removed,
                         "encoded_secret_findings": encoded_secret_count,
+                        "messages_summarized": summarized_count,
                     },
                     latency_ms=int((time.monotonic() - started) * 1000),
                 )

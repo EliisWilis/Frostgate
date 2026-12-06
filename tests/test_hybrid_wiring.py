@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 import httpx
@@ -43,6 +44,26 @@ class _FakeOllamaResponse:
 
     def json(self) -> dict[str, object]:
         return {"response": "short summary of the long prompt"}
+
+
+class _FakeResponsesBody:
+    status_code = 200
+    headers = {"content-type": "application/json", "content-length": "64"}
+
+    async def aiter_bytes(self):
+        yield b'{"id":"resp-test","status":"completed","output":[]}'
+
+
+class _FakeResponsesProvider:
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, dict[str, object]]] = []
+
+    @asynccontextmanager
+    async def stream(self, method: str, url: str, **kwargs: object):
+        payload = kwargs.get("json")
+        assert isinstance(payload, dict)
+        self.calls.append((url, payload))
+        yield _FakeResponsesBody()
 
 
 class _FakeProvider:
@@ -226,3 +247,95 @@ async def test_summarizer_does_not_replace_tool_output(settings, monkeypatch):
     assert any(url == _OLLAMA_URL for url, _ in provider.calls) is False
     audit = json.loads(settings.audit_path.read_text(encoding="utf-8").splitlines()[0])
     assert audit["counts"].get("messages_summarized", 0) == 0
+
+
+@pytest.mark.asyncio
+async def test_summarizer_replaces_responses_input_and_audits_count(settings, monkeypatch):
+    from dataclasses import replace
+
+    async def summarize(*_args, **_kwargs):
+        return "short summary of the long prompt"
+
+    monkeypatch.setattr("frostgate.app.summarize_locally", summarize)
+    monkeypatch.setenv("FROSTGATE_OPENAI_API_KEY", "openai-test-key")
+    settings = replace(
+        settings,
+        provider="openai",
+        hybrid_summarize_enabled=True,
+        hybrid_summarize_min_chars=500,
+    )
+    provider = _FakeResponsesProvider()
+    app = create_app(settings, http_client=provider)
+    app.state.http_client = provider
+    long_text = "word " * 1000
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        response = await client.post(
+            "/v1/responses",
+            json={
+                "model": "test",
+                "input": [{"role": "user", "content": [{"type": "input_text", "text": long_text}]}],
+            },
+        )
+
+    assert response.status_code == 200, response.text
+    forwarded = provider.calls[0][1]
+    assert forwarded["input"] == [
+        {
+            "role": "user",
+            "content": [{"type": "input_text", "text": "short summary of the long prompt"}],
+        }
+    ]
+    audit = json.loads(settings.audit_path.read_text(encoding="utf-8").splitlines()[0])
+    assert audit["counts"]["messages_summarized"] == 1
+
+
+@pytest.mark.asyncio
+async def test_responses_summarizer_fail_closed_blocks_before_provider(settings, monkeypatch):
+    from dataclasses import replace
+
+    async def no_summary(*_args, **_kwargs):
+        return None
+
+    monkeypatch.setattr("frostgate.app.summarize_locally", no_summary)
+    monkeypatch.setenv("FROSTGATE_OPENAI_API_KEY", "openai-test-key")
+    settings = replace(
+        settings,
+        provider="openai",
+        hybrid_summarize_enabled=True,
+        hybrid_summarize_min_chars=100,
+        hybrid_summarize_fail_closed=True,
+    )
+    provider = _FakeResponsesProvider()
+    app = create_app(settings, http_client=provider)
+    app.state.http_client = provider
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        response = await client.post(
+            "/v1/responses", json={"model": "test", "input": "long prompt " * 20}
+        )
+    assert response.status_code == 403
+    assert response.json()["error"]["rules"] == ["hybrid_summarizer_unavailable"]
+    assert provider.calls == []
+
+
+@pytest.mark.asyncio
+async def test_responses_short_input_does_not_call_summarizer(settings, monkeypatch):
+    from dataclasses import replace
+
+    async def unexpected_summary(*_args, **_kwargs):
+        raise AssertionError("short input must not be summarized")
+
+    monkeypatch.setattr("frostgate.app.summarize_locally", unexpected_summary)
+    monkeypatch.setenv("FROSTGATE_OPENAI_API_KEY", "openai-test-key")
+    settings = replace(settings, provider="openai", hybrid_summarize_enabled=True)
+    provider = _FakeResponsesProvider()
+    app = create_app(settings, http_client=provider)
+    app.state.http_client = provider
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        response = await client.post(
+            "/v1/responses", json={"model": "test", "input": "short input"}
+        )
+    assert response.status_code == 200, response.text
+    assert provider.calls[0][1]["input"] == "short input"
