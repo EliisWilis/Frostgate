@@ -44,4 +44,4 @@ jobs:
         working-directory: cli-node
         run: |
           npm ci
-          npm run build
+          npm test

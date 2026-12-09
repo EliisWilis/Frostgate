@@ -5,6 +5,7 @@ import { open } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline/promises";
+import { interactiveSetup, setupHelp } from "./setup.js";
 
 const argv = process.argv.slice(2);
 const command = argv[0] ?? "";
@@ -74,6 +75,7 @@ function printHelp(): void {
       "  frostgate-node agent [options] text  Use the opt-in read-only agent endpoint\n" +
       "  frostgate-node models [--port N]     Query local /v1/models\n" +
       "  frostgate-node capabilities          Show the local capability document\n" +
+      "  frostgate-node setup                 Interactive provider, model, settings, and agent wizard\n" +
       "  frostgate-node init [options]        Create local policy and auth token\n" +
       "  frostgate-node start [options]       Start the local proxy\n" +
       "  frostgate-node config list|get|set   Inspect or update policy settings\n" +
@@ -390,6 +392,9 @@ try {
     await showModels(parseOptions(argv.slice(1)).options);
   } else if (command === "capabilities") {
     await showCapabilities(parseOptions(argv.slice(1)).options);
+  } else if (command === "setup") {
+    if (argv.includes("--help") || argv.includes("-h")) process.stdout.write(setupHelp());
+    else await interactiveSetup();
   } else if (command === "chat") {
     const { options, rest } = parseOptions(argv.slice(1));
     const prompt = rest.join(" ").trim();
