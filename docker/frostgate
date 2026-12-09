@@ -1,0 +1,38 @@
+#!/bin/sh
+set -eu
+
+if ! command -v docker >/dev/null 2>&1; then
+  echo "Docker is not installed. Install Docker Engine and Compose v2 first." >&2
+  exit 1
+fi
+
+project="${FROSTGATE_PROJECT:-$(pwd)}"
+if [ ! -d "$project" ]; then
+  echo "Project directory does not exist: $project" >&2
+  exit 1
+fi
+project="$(CDPATH= cd -- "$project" && pwd)"
+
+repo="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
+cd "$repo"
+
+mkdir -p "$HOME/.frostgate"
+chmod 700 "$HOME/.frostgate"
+
+host_binaries=""
+for candidate in codex codex-security hermes opencode openclaw claude gemini kilo cline roo continue cursor aider goose qwen; do
+  if command -v "$candidate" >/dev/null 2>&1; then
+    host_binaries="${host_binaries:+$host_binaries,}$candidate"
+  fi
+done
+
+export FROSTGATE_UID="$(id -u)"
+export FROSTGATE_GID="$(id -g)"
+export FROSTGATE_PROJECT="$project"
+export FROSTGATE_HOST_BINARIES="$host_binaries"
+
+if [ "${1:-}" = "setup" ]; then
+  exec docker compose --profile tools run --rm setup
+fi
+
+exec docker compose "$@"

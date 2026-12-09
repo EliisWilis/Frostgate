@@ -7,7 +7,7 @@ import {
   agentById,
   buildAgentGuide,
   buildMcpGuide,
-  detectAgents,
+  detectAgentsFromList,
   type AgentOption,
 } from "./agents.js";
 import { PROVIDERS, modelChoices, providerById, type ProviderOption } from "./providers.js";
@@ -403,7 +403,9 @@ function which(binary: string): boolean {
 }
 
 async function chooseAgent(): Promise<AgentOption> {
-  const detected = new Set(detectAgents(which));
+  const detected = new Set(
+    detectAgentsFromList(process.env.FROSTGATE_HOST_BINARIES, which),
+  );
   const choices = AGENTS.map((agent) => ({
     label: agent.name,
     value: agent.id,

@@ -441,6 +441,21 @@ frostgate-node config list
 
 `chat` and `agent` accept `--port N`, `--model NAME`, `--system TEXT`, and `--json`. In interactive mode, `--agent` routes plain input to the read-only agent endpoint instead of chat. `models` and `capabilities` accept `--port N`. Run `frostgate-node help` for the full command list, including delegated `init`, `start`, `audit`, `provider`, `doctor`, `mcp`, `git`, `snapshot`, `provenance`, `honey-token`, and `config` commands.
 
+`frostgate-node setup` runs the interactive wizard for the provider, model, optional controls, and one of 15 documented agents. It writes only through the validated Python CLI and never stores a provider key in YAML. See [cli-node/README.md](cli-node/README.md) for the wizard details.
+
+### Docker
+
+Run the proxy and the setup wizard from one image on Linux:
+
+```sh
+cd /path/to/your/project
+/path/to/Frostgate/docker/frostgate build
+/path/to/Frostgate/docker/frostgate setup
+/path/to/Frostgate/docker/frostgate up -d
+```
+
+The container uses host networking, runs as your UID/GID, and mounts `~/.frostgate` and the current project at the same absolute paths. See [docs/docker.md](docs/docker.md) for install commands, provider environment variables, and limits.
+
 ## Connect an agent or OpenAI-compatible client
 
 Install the agent using its official instructions in the [detailed agent guide](docs/agent-integrations.md), then point it at `http://127.0.0.1:8080/v1` if it supports a local OpenAI-compatible endpoint. Give the agent the **local Frostgate token** from `~/.frostgate/local-token`; keep the upstream OpenAI/OpenRouter/Groq/Google/Cerebras/custom-provider key in the Frostgate service environment or OS keyring. Never paste the upstream provider key into an agent configured to call Frostgate.

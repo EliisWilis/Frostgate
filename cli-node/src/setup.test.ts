@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { AGENTS, buildAgentGuide, buildMcpGuide, detectAgents, type AgentOption } from "./agents.js";
+import { AGENTS, buildAgentGuide, buildMcpGuide, detectAgents, detectAgentsFromList, type AgentOption } from "./agents.js";
 import { PROVIDERS, modelChoices, modelCount, providerById } from "./providers.js";
 import {
   TOGGLES,
@@ -59,6 +59,11 @@ test("detectAgents reports only installed binaries", () => {
     "aider",
     "qwen-code",
   ]);
+});
+
+test("host-detected binaries override the container path", () => {
+  assert.deepEqual(detectAgentsFromList("claude,aider", () => false), ["claude-code", "aider"]);
+  assert.deepEqual(detectAgentsFromList(undefined, (binary) => binary === "qwen"), ["qwen-code"]);
 });
 
 test("plan commands initialize, select, and persist settings", () => {

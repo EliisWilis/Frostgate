@@ -132,6 +132,19 @@ export function detectAgents(which: (binary: string) => boolean): string[] {
   return AGENTS.filter((agent) => agent.binaries.some(which)).map((agent) => agent.id);
 }
 
+export function detectAgentsFromList(
+  hostBinaries: string | undefined,
+  which: (binary: string) => boolean,
+): string[] {
+  const listed = hostBinaries
+    ?.split(",")
+    .map((item) => item.trim())
+    .filter((item) => item.length > 0);
+  if (listed === undefined || listed.length === 0) return detectAgents(which);
+  const available = new Set(listed);
+  return detectAgents((binary) => available.has(binary));
+}
+
 export function buildAgentGuide(agent: AgentOption, input: GuideInput): string[] {
   const base = `http://127.0.0.1:${input.port}`;
   const lines: string[] = [];
