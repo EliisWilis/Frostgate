@@ -102,6 +102,24 @@ async def test_gemini_generate_content_endpoint_translates_through_gateway(setti
 
 
 @pytest.mark.asyncio
+async def test_gemini_generate_content_accepts_provider_model_ids_with_slashes(
+    settings, monkeypatch
+):
+    monkeypatch.setenv("FROSTGATE_GROQ_API_KEY", "groq-test-key")
+    provider = FakeProvider()
+    app = create_app(settings, http_client=provider)
+    app.state.http_client = provider
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        response = await client.post(
+            "/v1beta/models/openrouter/auto:generateContent",
+            json={"contents": [{"role": "user", "parts": [{"text": "Hello"}]}]},
+        )
+    assert response.status_code == 200
+    assert provider.calls[0][1]["json"]["model"] == "openrouter/auto"
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("path", "payload"),
     [

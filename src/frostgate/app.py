@@ -1971,8 +1971,8 @@ def create_app(
             if vault is not None:
                 vault.clear()
 
-    @app.post("/v1beta/models/{model}:generateContent")
-    @app.post("/v1beta/models/{model}:streamGenerateContent")
+    @app.post("/v1beta/models/{model:path}:generateContent")
+    @app.post("/v1beta/models/{model:path}:streamGenerateContent")
     async def gemini_generate_content(model: str, request: Request) -> Response:
         if not settings.native_gemini_enabled:
             denied = await require_local_auth(request)
