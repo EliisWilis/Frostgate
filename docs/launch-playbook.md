@@ -1,6 +1,6 @@
 # Frostgate launch playbook
 
-Repository: <https://github.com/EliisWilis/blue-ice-project>
+Repository: <https://github.com/EliisWilis/Frostgate>
 
 This is a launch kit for the current project, not a promise of GitHub Trending placement or a prediction of engagement. The schedule assumes an Indonesian/SEA-first audience and uses WIB (UTC+7). Shift the social windows to the target audience's local time if most intended users are elsewhere.
 
@@ -65,7 +65,7 @@ The gateway's production forwarding code receives its HTTP client through the ap
 
 **7. What is next.** Invite help with provider documentation, model-list behavior, and narrowly scoped tests. Ask contributors to use synthetic credentials and avoid posting private prompts or keys.
 
-**Closing CTA:** If the approach is useful, please star [Frostgate](https://github.com/EliisWilis/blue-ice-project), try the offline demo, and open a focused issue with reproducible feedback. A star is appreciated, never required for support.
+**Closing CTA:** If the approach is useful, please star [Frostgate](https://github.com/EliisWilis/Frostgate), try the offline demo, and open a focused issue with reproducible feedback. A star is appreciated, never required for support.
 
 ## 24-hour launch plan (WIB)
 
@@ -104,7 +104,7 @@ Frostgate is an alpha, loopback-only OpenAI-compatible gateway with one explicit
 
 **4 — Link and feedback**
 
-Apache-2.0-licensed source: https://github.com/EliisWilis/blue-ice-project. If it looks useful, try the offline demo, star the repo, or share a reproducible provider/agent compatibility result. Contributions and careful feedback are welcome.
+Apache-2.0-licensed source: https://github.com/EliisWilis/Frostgate. If it looks useful, try the offline demo, star the repo, or share a reproducible provider/agent compatibility result. Contributions and careful feedback are welcome.
 
 ## LinkedIn post
 
@@ -116,7 +116,7 @@ I added an offline demonstration so people can try the request path without an A
 
 This is alpha software and defense in depth—not a sandbox, certification, or zero-retention promise. Remaining request content is still sent to the configured provider, and individual agent compatibility needs verification.
 
-If you work on coding agents or OpenAI-compatible gateways, I would value feedback on the setup guide, model discovery, and protocol edge cases. The repository is Apache-2.0-licensed: https://github.com/EliisWilis/blue-ice-project
+If you work on coding agents or OpenAI-compatible gateways, I would value feedback on the setup guide, model discovery, and protocol edge cases. The repository is Apache-2.0-licensed: https://github.com/EliisWilis/Frostgate
 
 ## Reddit feedback request
 
@@ -124,7 +124,7 @@ I built Frostgate, an alpha local OpenAI-compatible gateway for coding agents. I
 
 I am looking for feedback on the setup path and on which agent/provider combinations would be most useful to test next. This is not a sandbox or a zero-retention guarantee; the README lists the current limits. I am the project author, and I will follow this community's self-promotion rules.
 
-Project: https://github.com/EliisWilis/blue-ice-project
+Project: https://github.com/EliisWilis/Frostgate
 
 ## Discord / Telegram feedback request
 
@@ -132,7 +132,7 @@ Hi, I built Frostgate, an alpha local gateway for coding agents using OpenAI-com
 
 If project sharing is allowed in this channel, could you take a look at the quick start and tell me where setup is unclear? I would also appreciate reproducible feedback about one specific agent/provider combination. It is defense in depth, not a sandbox or a zero-retention promise.
 
-https://github.com/EliisWilis/blue-ice-project
+https://github.com/EliisWilis/Frostgate
 
 ## Show HN and Awesome List copy
 
