@@ -119,7 +119,11 @@ async function readLocalToken(): Promise<string> {
   try {
     file = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
     const info = await file.stat();
-    if (!info.isFile() || (info.mode & 0o077) !== 0 || info.uid !== process.getuid?.() || info.size > 512) {
+    // Owner and permission bits only exist on POSIX; Windows has no process.getuid and
+    // reports synthetic mode bits, so only the regular-file and size checks apply there.
+    const uid = process.getuid?.();
+    const posixPrivate = uid === undefined || ((info.mode & 0o077) === 0 && info.uid === uid);
+    if (!info.isFile() || !posixPrivate || info.size > 512) {
       throw new Error("Local token file must be a private regular file owned by the current user.");
     }
     const token = (await file.readFile({ encoding: "utf8" })).trim();
@@ -239,8 +243,21 @@ async function resolveModel(options: Options): Promise<string> {
   throw new Error("No model is configured. Pass --model or configure one in Frostgate.");
 }
 
+// The server accepts at most 100 messages per request.
+const MAX_REQUEST_MESSAGES = 100;
+
+function trimHistory(history: ChatMessage[], reserved: number): void {
+  const limit = Math.max(0, MAX_REQUEST_MESSAGES - reserved);
+  if (history.length <= limit) return;
+  // Drop the oldest messages in whole user/assistant pairs so turns stay aligned.
+  let excess = history.length - limit;
+  if (excess % 2 !== 0) excess += 1;
+  history.splice(0, Math.min(excess, history.length));
+}
+
 async function runChat(prompt: string, options: Options, history: ChatMessage[]): Promise<void> {
   const model = await resolveModel(options);
+  trimHistory(history, (options.system ? 1 : 0) + 1);
   const messages: ChatMessage[] = [];
   if (options.system) messages.push({ role: "system", content: options.system });
   messages.push(...history, { role: "user", content: prompt });

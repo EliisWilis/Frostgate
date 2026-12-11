@@ -11,12 +11,12 @@ Thank you for considering a contribution. Frostgate is alpha software, so clear 
 
 ## Fork and set up a local checkout
 
-1. Fork `EliisWilis/blue-ice-project` on GitHub.
+1. Fork `EliisWilis/Frostgate` on GitHub.
 2. Clone your fork and enter the project directory:
 
    ```sh
-   git clone https://github.com/YOUR_GITHUB_NAME/blue-ice-project.git
-   cd blue-ice-project
+   git clone https://github.com/YOUR_GITHUB_NAME/Frostgate.git
+   cd Frostgate
    ```
 
 3. Create an isolated Python environment and install development dependencies:
@@ -77,7 +77,7 @@ npm run build
 ## Open a pull request
 
 1. Push your branch to your fork.
-2. Open a pull request against `EliisWilis/blue-ice-project:main`.
+2. Open a pull request against `EliisWilis/Frostgate:main`.
 3. Describe the problem, the change, the test evidence, and any behavior or security limitations.
 4. For provider or agent support, include the official protocol documentation and identify which features were actually tested. Clearly label unverified behavior.
 5. Do not include credentials, prompts, private source code, or unpublished vulnerability details in the issue or pull request. For security-sensitive reports, contact the maintainers privately instead of opening a public issue.

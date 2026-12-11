@@ -118,6 +118,17 @@ def _write_private_config(path: Path, value: dict[str, object]) -> None:
         raise
 
 
+# Real model IDs for each built-in provider, so the first request after `init` works.
+_INIT_DEFAULT_MODELS = {
+    "openai": "gpt-4o-mini",
+    "openrouter": "openrouter/auto",
+    "groq": "llama-3.3-70b-versatile",
+    "google": "gemini-2.5-flash",
+    "cerebras": "llama-3.3-70b",
+    "ollama": "llama3.2",
+}
+
+
 @app.command("init")
 def init_command(
     project_root: Path = typer.Option(
@@ -131,9 +142,12 @@ def init_command(
     force: bool = typer.Option(
         False, "--force", help="Replace existing policy files; never replaces a key"
     ),
+    model: str | None = typer.Option(
+        None, "--model", help="Model ID to use; defaults to a known model for the provider"
+    ),
 ) -> None:
     """Create private local policy and token files."""
-    allowed = {"openai", "openrouter", "groq", "google", "cerebras", "ollama"}
+    allowed = set(_INIT_DEFAULT_MODELS)
     root = project_root.expanduser().resolve(strict=False)
     if not root.is_dir():
         typer.echo("Project root must be an existing directory.", err=True)
@@ -155,11 +169,12 @@ def init_command(
 
     config = default_config()
     config["provider"] = provider
-    config["model"] = (
-        "llama3.2"
-        if provider == "ollama"
-        else ("openrouter/auto" if provider == "openrouter" else "default")
-    )
+    if model is not None:
+        model = model.strip()
+        if not model or len(model) > 200 or any(ord(ch) < 32 for ch in model):
+            typer.echo("Model must be a non-empty, bounded string.", err=True)
+            raise typer.Exit(2)
+    config["model"] = model or _INIT_DEFAULT_MODELS[provider]
     config["project_root"] = str(root)
     config["token_path"] = str(token_path)
     config["audit_path"] = str(frostgate_dir / "audit.jsonl")

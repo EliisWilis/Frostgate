@@ -1,7 +1,7 @@
 # Encoded-secret guard handoff
 
 - **Validation date:** 2 December 2026
-- **Repository:** <https://github.com/EliisWilis/blue-ice-project>
+- **Repository:** <https://github.com/EliisWilis/Frostgate>
 - **Scope:** Opt-in encoded-secret egress checks and final local validation for the current Frostgate revision.
 
 ## Summary
