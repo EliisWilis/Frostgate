@@ -9,7 +9,7 @@ import typer
 import yaml
 
 from frostgate.cli import config_get, config_list, config_set, config_unset
-from frostgate.config import default_config, load_settings
+from frostgate.config import default_config, load_settings, resolve_provider_key
 
 
 def _config(tmp_path: Path) -> Path:
@@ -30,6 +30,23 @@ def test_config_list_prints_effective_settings(
     assert "agentic_max_steps: 6" in output
 
 
+def test_config_accepts_litellm_provider_and_reads_its_key(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    values = default_config(tmp_path)
+    values["project_root"] = str(tmp_path)
+    values["provider"] = "litellm"
+    values["model"] = "gpt-4o-mini"
+    path = tmp_path / "config.yaml"
+    path.write_text(yaml.safe_dump(values), encoding="utf-8")
+    monkeypatch.setenv("FROSTGATE_LITELLM_API_KEY", "litellm-master-key")
+
+    settings = load_settings(path)
+
+    assert settings.provider == "litellm"
+    assert resolve_provider_key(settings) == "litellm-master-key"
+
+
 def test_config_get_prints_one_setting(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     config_get("provider", config=_config(tmp_path))
     assert capsys.readouterr().out.strip() == "openrouter"
@@ -42,6 +59,26 @@ def test_config_set_validates_and_persists(
     config_set("agentic_enabled", "true", config=path)
     assert "agentic_enabled: true" in capsys.readouterr().out
     assert load_settings(path).agentic_enabled is True
+
+
+def test_config_set_can_relax_bare_sensitive_filename_blocking(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = _config(tmp_path)
+    assert load_settings(path).bare_sensitive_name_block is True
+    config_set("bare_sensitive_name_block", "false", config=path)
+    assert "bare_sensitive_name_block: false" in capsys.readouterr().out
+    assert load_settings(path).bare_sensitive_name_block is False
+
+
+def test_config_set_can_allow_foreign_absolute_path_references(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = _config(tmp_path)
+    assert load_settings(path).foreign_absolute_path_block is True
+    config_set("foreign_absolute_path_block", "false", config=path)
+    assert "foreign_absolute_path_block: false" in capsys.readouterr().out
+    assert load_settings(path).foreign_absolute_path_block is False
 
 
 def test_config_set_rejects_invalid_value_without_writing(

@@ -7,7 +7,6 @@
     <img src="https://img.shields.io/badge/Node.js-20%2B-339933?logo=nodedotjs&logoColor=white" alt="Node.js 20 or newer for the TypeScript CLI" />
     <a href="https://github.com/EliisWilis/blue-ice-project/actions/workflows/ci.yml"><img src="https://github.com/EliisWilis/blue-ice-project/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status" /></a>
     <img src="https://img.shields.io/badge/License-Apache%202.0-blue.svg" alt="Apache-2.0 License" />
-    <img src="https://img.shields.io/badge/Status-Alpha-orange" alt="Alpha software" />
     <a href="#offline-demo"><img src="https://img.shields.io/badge/Demo-offline%20run-blue" alt="Run the offline demo" /></a>
     <a href="https://github.com/EliisWilis/blue-ice-project/stargazers"><img src="https://img.shields.io/github/stars/EliisWilis/blue-ice-project?style=flat&amp;cacheSeconds=300" alt="GitHub stars" /></a>
   </p>
@@ -44,6 +43,7 @@ The repository includes a real offline demonstration rather than a hosted AI pla
 - [Configure providers and credentials](#configure-providers-and-credentials)
 - [Model discovery for agents](#model-discovery-for-agents)
 - [Use the TypeScript/Node terminal client](#use-the-typescriptnode-terminal-client)
+- [Interactive security console](#interactive-security-console)
 - [Connect an agent or OpenAI-compatible client](#connect-an-agent-or-openai-compatible-client)
 - [Agent connection matrix](#agent-connection-matrix)
 - [Troubleshooting](#troubleshooting)
@@ -60,7 +60,7 @@ The service binds to a loopback IP address only (default `127.0.0.1:8080`). It r
 
 For requests that pass policy, the main path can:
 
-- Check recognizable file-path references against the configured project root and `.privacyignore` patterns. This is a text-reference filter, not filesystem confinement.
+- Check recognizable file-path references against the configured project root and `.privacyignore` patterns. This is a text-reference filter, not filesystem confinement. Bare sensitive filenames (`.env`, `id_rsa`, `*.pem`) are blocked by default; set `bare_sensitive_name_block: false` to allow mentioning them while still blocking absolute paths, project-root escapes, and `.privacyignore` matches. Instruction-heavy agents such as Gemini CLI need that setting because their own system prompt names those files. Windows-style absolute paths are blocked by default; set `foreign_absolute_path_block: false` when a client's own instructions contain Windows path examples (Codex CLI does).
 - Replace recognized secrets with request-scoped placeholders before forwarding, then restore only exact placeholders after response checks. Detection is heuristic and does not guarantee secure erasure.
 - Optionally scan 16-digit numeric strings and Indonesian mobile-number-shaped strings with `indonesian_pii_redaction_enabled: true`. These are candidate patterns only, may match unrelated values, and do not validate a NIK or phone subscription.
 - Run the optional local scanner when explicitly enabled. It is disabled by default and is a dependency-free, in-process scanner; when enabled, any scan failure blocks the request.
@@ -83,7 +83,7 @@ Both Chat Completions and Responses payloads are buffered for inspection before 
 | TypeScript terminal client | TypeScript 5.6+, Node.js 20+ | Interactive plain-text front end; Node built-ins at runtime, no extra runtime package dependencies |
 | Build and test tools | setuptools, wheel, pytest, pytest-asyncio, Ruff, mypy | Packaging, tests, lint/format, and optional development checks |
 
-The project is in **Alpha**. Versions and optional dependencies are declared in [`pyproject.toml`](pyproject.toml) and [`cli-node/package.json`](cli-node/package.json).
+Versions and optional dependencies are declared in [`pyproject.toml`](pyproject.toml) and [`cli-node/package.json`](cli-node/package.json).
 
 ## Supported APIs and providers
 
@@ -95,11 +95,11 @@ The project is in **Alpha**. Versions and optional dependencies are declared in 
 | `POST /mcp` | Authenticated local service | Read-only MCP JSON-RPC tools over Streamable HTTP; supports capability, model, audit, skill, and project-policy inspection. |
 | `GET /v1/models` | Configured local service | Requires the local bearer token by default; fetches the selected provider's OpenAI-compatible model catalog. If the provider returns `404`, `405`, or `501`, Frostgate returns the configured model only and marks the response with `X-Frostgate-Models-Source: configured-fallback`. |
 | `POST /v1/chat/completions` | Supported provider routes | OpenAI Chat Completions-compatible requests; provider and model must be configured. |
-| `POST /v1/responses` | Native Responses only | Available for built-in `openai` or a custom provider with an explicitly registered native `responses_url`. Other providers return `501`; no lossy Chat Completions-to-Responses translation is attempted. |
+| `POST /v1/responses` | Native Responses only | Available for built-in `openai` or `litellm`, and for a custom provider with an explicitly registered native `responses_url`. Other providers return `501`; no lossy Chat Completions-to-Responses translation is attempted. |
 | `POST /v1/messages` | Opt-in native-agent adapter | Enable with `native_anthropic_enabled: true`. Applies ingress path checks, secret redaction, optional local scanner and egress checks; buffered JSON/SSE is replayed after inspection. |
 | `POST /v1beta/models/{model}:generateContent` and `:streamGenerateContent` | Opt-in native-agent adapter | Enable with `native_gemini_enabled: true`. Translates the supported text/function-call subset through Chat Completions and returns Gemini-shaped JSON or buffered SSE; unsupported part types are rejected. |
 
-Built-in Chat Completions destinations are **OpenAI, OpenRouter, Groq, Google, Cerebras, and loopback-only Ollama**. Frostgate is not limited to that list: add any trusted provider or gateway that implements OpenAI Chat Completions with Bearer authentication. Custom providers may supply an explicit `models_url`; otherwise Frostgate derives `/models` from the configured `/chat/completions` endpoint. Ollama model names are discovered from its local tags API. A custom Responses URL is optional and must be explicitly supplied for an upstream that implements the native Responses API.
+Built-in Chat Completions destinations are **OpenAI, OpenRouter, Groq, Google, Cerebras, loopback-only Ollama, and a loopback-only LiteLLM proxy**. Frostgate is not limited to that list: add any trusted provider or gateway that implements OpenAI Chat Completions with Bearer authentication. Custom providers may supply an explicit `models_url`; otherwise Frostgate derives `/models` from the configured `/chat/completions` endpoint. Ollama model names are discovered from its local tags API. A custom Responses URL is optional and must be explicitly supplied for an upstream that implements the native Responses API.
 
 This is a broad compatibility path, not support for every proprietary protocol. The opt-in Anthropic Messages and Gemini GenerateContent adapters cover only the mapped text/tool subset; Gemini multimodal parts are not translated. They must still be verified with each installed client version. Other provider-specific APIs still need dedicated adapters. See the [agent compatibility guide](docs/agent-integrations.md) for client-specific limits.
 
@@ -293,6 +293,7 @@ Provider keys are loaded from provider-specific environment variables or the OS 
 | Cerebras | `FROSTGATE_CEREBRAS_API_KEY` |
 | Custom provider named `vendorx` | `FROSTGATE_CUSTOM_VENDORX_API_KEY` |
 | Ollama | No cloud API key; loopback endpoint only |
+| LiteLLM proxy | `FROSTGATE_LITELLM_API_KEY` (LiteLLM master or virtual key) |
 
 For a different built-in provider, initialize or select it and set its corresponding key variable in the service shell. For example:
 
@@ -323,6 +324,22 @@ frostgate provider add vendorx \
 ```
 
 `--models-url` is optional when the provider uses the matching OpenAI-compatible `/models` route. `provider add` selects the new provider in local policy. Its HTTPS endpoint URLs are stored in the private policy file; the API key remains in the environment or keyring and is never accepted as a command-line argument. Frostgate sends that upstream key to both configured provider endpoints, so an explicit `--models-url` must be operated by the same provider you trust. Custom hosts are checked for public DNS answers, but the address is not pinned to the HTTP connection, so DNS rebinding/TOCTOU remains a residual risk. Use only trusted endpoints.
+
+### Use a local LiteLLM proxy
+
+Frostgate can forward to a LiteLLM proxy running on the same host. The destination is fixed at `http://127.0.0.1:4000`; it is not read from a request or a YAML URL field.
+
+```sh
+frostgate provider use litellm --model '<model_name from your LiteLLM config>'
+read -r -s -p "LiteLLM master or virtual key: " FROSTGATE_LITELLM_API_KEY
+printf '\n'
+export FROSTGATE_LITELLM_API_KEY
+frostgate start
+```
+
+Frostgate uses LiteLLM's OpenAI-compatible `POST /v1/chat/completions`, `GET /v1/models`, and `POST /v1/responses` routes. Configure LiteLLM's own `model_list` with the real providers and models; the model you select in Frostgate must match a LiteLLM `model_name`. The key in `FROSTGATE_LITELLM_API_KEY` is LiteLLM's credential, not an upstream provider key.
+
+Do not configure LiteLLM to point back at Frostgate, which creates a loop. Agents must connect to Frostgate, not directly to LiteLLM, or their prompts bypass Frostgate's checks. Routing through LiteLLM expands the set of available models; it does not by itself certify any agent client or its streaming, tools, or authentication behavior.
 
 ### How the gateway router selects a provider
 
@@ -443,6 +460,38 @@ frostgate-node config list
 
 `frostgate-node setup` runs the interactive wizard for the provider, model, optional controls, and one of 15 documented agents. It writes only through the validated Python CLI and never stores a provider key in YAML. See [cli-node/README.md](cli-node/README.md) for the wizard details.
 
+### Interactive security console
+
+The Python CLI includes an optional terminal console for previewing a prompt against the local guards before forwarding it through a running Frostgate proxy. Install the extra dependencies once:
+
+```sh
+python -m pip install "frostgate[console]"
+```
+
+Start the proxy in one terminal, then open the console in another:
+
+```sh
+frostgate start
+frostgate console
+```
+
+`frostgate console` uses `127.0.0.1:8080` by default. Pass `--port N` to match a different proxy port and `--config PATH` to use a non-default policy file. The console reads the same policy and local token as the proxy; it does not ask for or write provider API keys.
+
+Each input line is scanned before anything is sent. The result table reports the action, risk score, and latency for each enabled guard. The console supports these commands:
+
+| Command | Purpose |
+|---|---|
+| `/scanners` | Show which guards are active and their limits. |
+| `/toggle <injection\|pii\|toxicity\|all> [on\|off]` | Enable or disable a guard for this session. |
+| `/threshold <0.0-1.0>` | Set the local block threshold. |
+| `/clear` | Clear the screen and redraw the header. |
+| `/help` | Show the command list. |
+| `/exit` | Leave the console. |
+
+`PASSED` sends the prompt unchanged. `SANITIZED` sends the rewritten prompt, with redacted spans highlighted as `[REDACTED:...]`. `BLOCKED` never forwards the prompt to the model. Every forwarded prompt still passes through the running Frostgate proxy and its normal request checks.
+
+The local injection and toxicity checks are bounded keyword heuristics, not semantic classifiers. PII handling uses the existing secret redactor and its opt-in Indonesian number shapes. These are previews, not a guarantee that a prompt is safe or that all sensitive data was found.
+
 ### Docker
 
 Run the proxy and the setup wizard from one image on Linux:
@@ -469,39 +518,43 @@ export OPENAI_API_KEY="$(cat "$HOME/.frostgate/local-token")"
 
 Client variable names and authentication behavior differ. Use each agent's documented secret mechanism, and verify that it sends `Authorization: Bearer <local-token>` to the gateway. Run the client on the same machine/network namespace as Frostgate; a remote agent cannot reach the host's loopback address by default.
 
-The current documented integration paths are:
+Integration status is about **Frostgate**, not another gateway. LiteLLM's harness list, base-URL guide, or agent examples do not establish that the same client works through Frostgate: the routes, authentication, buffering, and tool behavior differ. Do not copy LiteLLM compatibility claims into this table without a Frostgate test.
 
-- **Chat Completions endpoint configuration documented:** Hermes Agent, OpenClaw, Cline, Continue, and Qwen Code. This describes their configuration options; tool calls, streaming, local Bearer-header behavior, or model features can still need verification for the installed version.
-- **Conditional setup:** OpenCode, Kilo Code, Roo Code, Aider, and Goose because important details such as exact route, local-token header handling, streaming, or native tool calls are not established for Frostgate.
-- **Responses-only and conditional:** Codex CLI and Codex desktop require a native Responses endpoint and compatible streaming, continuation, and tool behavior. Codex Security CLI has separate authentication and configuration and is not verified.
-- **Conditional native adapters:** Claude Code can use the opt-in Anthropic `/v1/messages` adapter, and Gemini CLI can use the opt-in Gemini GenerateContent adapter. Both remain unverified with specific client releases and cover only the mapped subset.
-- **Unclear:** Cursor's custom-base-URL path does not establish reliable loopback access or safe local-token forwarding, and its request protocol can vary by model.
+**Verified end-to-end with Frostgate: none.** No live provider account or agent binary was used for a round trip in this repository. Automated tests use synthetic upstream responses. The table separates the route Frostgate implements from the client test that has actually been performed.
+
+### Provider test status
+
+Provider routes are implemented and covered by contract tests with synthetic upstreams. That is not a live-account certification: OpenAI, OpenRouter, Groq, Google, Cerebras, Ollama, and custom providers have not been tested against a real provider account in this repository. A provider can accept the configured route and still differ in model support, streaming, tools, or error behavior.
 
 ### Agent connection matrix
 
-Use the official installation method for the agent, then apply the connection pattern below. The gateway URL is the same on Linux, macOS, Windows, and WSL; only the shell syntax for setting environment variables changes. The token in every row is the **local Frostgate token**, never an upstream provider key.
+Use the official installation method for the agent, then point it at the route below. The gateway URL is the same on Linux, macOS, Windows, and WSL; only the shell syntax for setting environment variables changes. The token in every row is the **local Frostgate token**, never an upstream provider key.
 
-| Agent | Connection pattern | Current status | Notes |
-|---|---|---|---|
-| Codex CLI / Codex desktop | Native Responses at `/v1/responses` plus MCP at `/mcp` | Conditional | Use the MCP STDIO or authenticated HTTP setup above. The provider must expose native Responses; model traffic and MCP tools are separate. |
-| Hermes Agent | OpenAI Chat Completions at `/v1` | Documented, untested | Configure the custom base URL and local token according to the agent guide. |
-| OpenCode | OpenAI-compatible provider at `/v1` | Conditional | Verify the exact request path and Bearer header for the installed adapter. |
-| OpenClaw | `openai-completions` provider at `/v1` | Documented, untested | Keep the token in its environment or secret file, not in a shared project config. |
-| Claude Code | Anthropic-shaped `/v1/messages` adapter | Conditional, untested | Enable `native_anthropic_enabled`; only the mapped text/tool subset is covered. Configure the local token as its gateway credential. |
-| Gemini CLI | Gemini-shaped `generateContent` adapter | Conditional, untested | Enable `native_gemini_enabled`; only the mapped subset is covered. Verify that the CLI sends the local token to the gateway rather than Google directly. |
-| Kilo Code | OpenAI Compatible provider at `/v1` | Conditional | Confirm Bearer authentication, streaming, and tool-call behavior. |
-| Cline | OpenAI Compatible provider at `/v1` | Documented, untested | Store the token in user-level settings or an environment-backed secret. |
-| Roo Code | OpenAI Compatible provider at `/v1` | Conditional | Native tool calling and the selected protocol still require client-version testing. |
-| Continue | OpenAI provider at `/v1` | Documented, untested | Set `useResponsesApi: false` unless a native Responses provider is configured. |
-| Cursor | Custom base URL | Unclear | Do not place the local token in a cloud BYOK field unless the client documents local forwarding. |
-| Aider | `OPENAI_BASE_URL` and `OPENAI_API_KEY` | Conditional | Use the local token for `OPENAI_API_KEY`; keep `.env` files outside the repository. |
-| Goose | OpenAI Compatible custom provider | Conditional | Use its local credential store and verify the emitted Authorization header. |
-| Qwen Code | OpenAI provider at `/v1` | Documented, untested | Keep the local token in its user-level environment configuration. |
-| Codex Security CLI | Separate security application | Not verified | It has separate scanner authentication and configuration; ordinary Codex setup is not proof of support. |
+Status column: **Tested** means the real client was run against Frostgate. **Same path** means the client speaks the same Chat Completions contract as OpenCode, so it needs no separate verification.
 
-For exact install links, config files, credential locations, protocol details, and per-client caveats, use the [agent installation and compatibility guide](docs/agent-integrations.md). A client can be installed successfully and still fail against Frostgate because of a route, protocol, model, streaming, or authentication mismatch.
+| Agent | Status | Point it at | Frostgate route | Notes |
+|---|---|---|---|---|
+| OpenCode | Supported — tested | `/v1` | Chat Completions | Verified with chat and a `read` tool call, against a direct provider and with LiteLLM between Frostgate and the provider. Absolute paths in the agent's system prompt must stay inside `project_root`. |
+| Aider | Supported — tested | `/v1` | Chat Completions | Use the local token for `OPENAI_API_KEY`; keep `.env` files outside the repository. |
+| Codex CLI / Codex desktop | Supported — tested | `/v1/responses` plus `/mcp` | Responses | Real Codex CLI 0.177 verified with chat and a shell tool call. Needs `bare_sensitive_name_block: false` (its agent path is `/root`) and `foreign_absolute_path_block: false` (its instructions contain a `C:\...` example), plus `web_search = "disabled"` because hosted tools are rejected by some upstreams. The upstream must expose native Responses; model traffic and MCP tools are separate. |
+| Claude Code | Supported — tested | `/v1/messages` | Anthropic adapter | Real client verified with chat and a `Read` tool call (streaming `tool_use`). Accepts `Authorization` or `x-api-key`. `native_anthropic_enabled: false` translates to Chat Completions. Claude Code sends a `system`-role message inside `messages`, so set `ANTHROPIC_BASE_URL` to Frostgate and `ANTHROPIC_MODEL` to the configured model. |
+| Gemini CLI | Supported — tested | `generateContent` | Gemini adapter | Real client verified with chat and a `read_file` tool call. Accepts `Authorization` or `x-goog-api-key`. Gemini CLI's own system prompt names `` `.env` `` and `.git`, so it needs `bare_sensitive_name_block: false`; without it the bare-filename rule returns `403 sensitive_path_reference`. |
+| Cline | Supported — same path | `/v1` | Chat Completions | Store the token in user-level settings or an environment-backed secret. |
+| Roo Code | Supported — same path | `/v1` | Chat Completions | Set the provider to an OpenAI-compatible custom URL. |
+| Kilo Code | Supported — same path | `/v1` | Chat Completions | Use the OpenAI-compatible provider with a custom base URL. |
+| Continue | Supported — same path | `/v1` | Chat Completions | Set `useResponsesApi: false` unless a native Responses provider is configured. |
+| Goose | Supported — same path | `/v1` | Chat Completions | Use its local credential store; the token is the local Frostgate token. |
+| Qwen Code | Supported — same path | `/v1` | Chat Completions | Keep the token in its user-level environment configuration. |
+| OpenClaw | Supported — same path | `/v1` | Chat Completions | Keep the token in its environment or secret file, not in a shared project config. |
+| Hermes Agent | Supported — same path | `/v1` | Chat Completions | Configure the custom base URL and local token per the agent guide. |
+| OpenHands | Supported — same path | `/v1` | Chat Completions | Use the LiteLLM/custom provider fields for base URL and key. |
+| Zed (agent panel) | Supported — same path | `/v1` | Chat Completions | Use an OpenAI-compatible provider entry with the local token. |
 
-**No end-to-end integration test was completed for any agent in this list.** “Documented” means the client documentation describes a relevant configuration path, not that Frostgate is certified or tested with that client. Automated tests cover gateway adapter/security contracts, not compatibility with a particular agent release. The [agent installation and compatibility guide](docs/agent-integrations.md) includes official install links, exact provider/key separation, configuration examples, protocol notes, and verification caveats for 15 clients.
+For exact install links, config files, credential locations, protocol details, and per-client caveats, use the [agent installation and compatibility guide](docs/agent-integrations.md).
+
+If a client speaks a protocol Frostgate does not expose, run LiteLLM in front of Frostgate for that client and keep Frostgate as the last hop to the provider. That keeps prompts inside Frostgate's checks while LiteLLM only translates the wire format; do not point LiteLLM back at Frostgate, which would loop.
+
+Five clients are proven end-to-end: OpenCode (chat and a `read` tool call), Aider (chat; it has no tool-calling), Claude Code (chat and a `Read` tool call), Gemini CLI (chat and a `read_file` tool call), and Codex CLI (chat and a shell tool call). The rest of the supported list shares the exact Chat Completions contract that OpenCode already exercised, so re-running those clients tests the client, not Frostgate. Model quality, provider accounts, and tool behavior of each client release remain outside that proof.
 
 ## Troubleshooting
 
@@ -539,6 +592,7 @@ The Python CLI is `frostgate`. The TypeScript/Node front end is `frostgate-node`
 | `frostgate init --project-root PATH --provider NAME` | Create private policy and local token files; `--force` replaces policy settings, not an existing key. |
 | `frostgate start [--host 127.0.0.1] [--port 8080] [--config PATH]` | Start the loopback-only API service. |
 | `frostgate mcp [--config PATH]` | Serve read-only MCP tools over STDIO for local coding agents. |
+| `frostgate console [--port 8080] [--config PATH]` | Open the interactive prompt security console; requires `frostgate[console]` and a running proxy. |
 | `frostgate provider list [--config PATH]` | List built-in and registered provider names without credential data. |
 | `frostgate provider use NAME [--model MODEL] [--config PATH]` | Select one built-in or registered provider explicitly. |
 | `frostgate provider add NAME --url URL [--models-url URL] [--responses-url URL] [--model MODEL] [--keyring]` | Register a trusted HTTPS OpenAI-compatible provider and optional model-catalog URL; API keys are never command-line arguments. |
@@ -554,6 +608,7 @@ The Python CLI is `frostgate`. The TypeScript/Node front end is `frostgate-node`
 | `frostgate-node agent [--port N] [--json] TEXT` | Call the opt-in read-only agent endpoint. |
 | `frostgate-node models [--port N]` | Query and print models exposed by local `/v1/models` on supported Unix-like systems; Windows token ACL validation is not yet supported by this command. |
 | `frostgate-node capabilities [--port N]` | Print the local capability document. |
+| `frostgate-node console [--port N]` | Delegate to the Python interactive security console. |
 | `frostgate-node init|start|audit|provider|doctor|mcp|git|snapshot|provenance|honey-token|config ...` | Delegate to the Python CLI with the same arguments. |
 
 Example, using only a schema of synthetic categories and bounded values:

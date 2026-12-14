@@ -126,14 +126,14 @@ def init_command(
     provider: str = typer.Option(
         "openrouter",
         "--provider",
-        help="Provider: openai, openrouter, groq, google, cerebras, or ollama",
+        help="Provider: openai, openrouter, groq, google, cerebras, ollama, or litellm",
     ),
     force: bool = typer.Option(
         False, "--force", help="Replace existing policy files; never replaces a key"
     ),
 ) -> None:
     """Create private local policy and token files."""
-    allowed = {"openai", "openrouter", "groq", "google", "cerebras", "ollama"}
+    allowed = {"openai", "openrouter", "groq", "google", "cerebras", "ollama", "litellm"}
     root = project_root.expanduser().resolve(strict=False)
     if not root.is_dir():
         typer.echo("Project root must be an existing directory.", err=True)
@@ -255,6 +255,26 @@ def start_command(
     except ConfigurationError as exc:
         typer.echo(str(exc), err=True)
         raise typer.Exit(2)
+
+
+@app.command("console")
+def security_console_command(
+    port: int = typer.Option(8080, min=1, max=65535, help="Local Frostgate proxy port"),
+    config: Path | None = typer.Option(None, "--config", help="Configuration YAML path"),
+) -> None:
+    """Open the interactive prompt security console for the local Frostgate proxy."""
+    try:
+        from frostgate.security_console import run_console
+
+        run_console(port=port, config_path=config)
+    except ImportError as exc:
+        if exc.name in {"rich", "prompt_toolkit"}:
+            typer.echo(
+                'Install the console extras with `pip install "frostgate[console]"`.',
+                err=True,
+            )
+            raise typer.Exit(2) from None
+        raise
 
 
 @app.command("mcp")
@@ -568,7 +588,7 @@ def provider_use(
     try:
         values = _read_writable_config(path)
         settings = load_settings(path)
-        builtins = {"openai", "openrouter", "groq", "google", "cerebras", "ollama"}
+        builtins = {"openai", "openrouter", "groq", "google", "cerebras", "ollama", "litellm"}
         registered = dict(settings.custom_provider_urls)
         if name not in builtins and name not in registered:
             raise ConfigurationError("Provider is not registered")
@@ -594,7 +614,7 @@ def provider_list(
     except ConfigurationError as exc:
         typer.echo(str(exc), err=True)
         raise typer.Exit(2)
-    for name in ("openai", "openrouter", "groq", "google", "cerebras", "ollama"):
+    for name in ("openai", "openrouter", "groq", "google", "cerebras", "ollama", "litellm"):
         marker = " (selected)" if settings.provider == name else ""
         typer.echo(f"{name}{marker}")
     for name, endpoint in settings.custom_provider_urls:
@@ -938,6 +958,7 @@ def main() -> None:
         if command in {
             "init",
             "start",
+            "console",
             "mcp",
             "audit",
             "doctor",
@@ -947,6 +968,7 @@ def main() -> None:
             usage = {
                 "init": "Usage: frostgate init [--project-root PATH] [--provider NAME] [--force]",
                 "start": "Usage: frostgate start [--host LOOPBACK_IP] [--port PORT] [--config PATH]",
+                "console": "Usage: frostgate console [--port PORT] [--config PATH]",
                 "mcp": "Usage: frostgate mcp [--config PATH]",
                 "audit": "Usage: frostgate audit [--limit 1..500] [--config PATH]",
                 "doctor": "Usage: frostgate doctor [--config PATH]",
@@ -960,6 +982,7 @@ def main() -> None:
         typer.echo("Commands:")
         typer.echo("  init        Create private local policy and token files")
         typer.echo("  start       Start the local API proxy")
+        typer.echo("  console     Interactive local prompt security console")
         typer.echo("  mcp         Serve read-only MCP tools over STDIO")
         typer.echo("  audit       Show metadata-only audit events")
         typer.echo("  doctor      Print a metadata-only diagnostic report")

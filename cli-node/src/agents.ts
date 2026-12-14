@@ -25,13 +25,6 @@ export const AGENTS: AgentOption[] = [
     binaries: ["codex"],
   },
   {
-    id: "codex-security",
-    name: "Codex Security CLI",
-    protocol: "responses",
-    note: "Custom provider must speak native Responses; verify auth and streaming with your build.",
-    binaries: ["codex-security", "codex"],
-  },
-  {
     id: "hermes",
     name: "Hermes Agent",
     protocol: "openai-chat",
@@ -63,7 +56,7 @@ export const AGENTS: AgentOption[] = [
     id: "gemini-cli",
     name: "Gemini CLI",
     protocol: "gemini",
-    note: "Uses the translated generateContent route with the selected provider; the native Google pass-through stays off unless you enable it.",
+    note: "Uses the translated generateContent route with the selected provider. Blocked when the client's system prompt names .env or .git, because the bare sensitive-name rule returns 403.",
     binaries: ["gemini"],
   },
   {
@@ -93,13 +86,6 @@ export const AGENTS: AgentOption[] = [
     protocol: "openai-chat",
     note: "Use the openai provider with useResponsesApi=false.",
     binaries: ["continue"],
-  },
-  {
-    id: "cursor",
-    name: "Cursor",
-    protocol: "openai-chat",
-    note: "Conditional: Cursor may not reach host loopback; verify the custom base URL path.",
-    binaries: ["cursor"],
   },
   {
     id: "aider",

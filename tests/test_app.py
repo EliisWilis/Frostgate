@@ -168,6 +168,73 @@ async def test_local_auth_rejects_protected_routes_before_provider(settings, end
 
 
 @pytest.mark.asyncio
+async def test_litellm_provider_forwards_chat_to_fixed_local_proxy(settings, monkeypatch):
+    monkeypatch.setenv("FROSTGATE_LITELLM_API_KEY", "litellm-master-key")
+    provider = FakeProvider()
+    app = create_app(replace(settings, provider="litellm"), http_client=provider)
+    app.state.http_client = provider
+
+    response = await _request(
+        app, {"model": "gpt-4o-mini", "messages": [{"role": "user", "content": "hello"}]}
+    )
+
+    assert response.status_code == 200
+    assert provider.calls[0][0] == "http://127.0.0.1:4000/v1/chat/completions"
+    assert provider.calls[0][1]["headers"]["Authorization"] == "Bearer litellm-master-key"
+
+
+@pytest.mark.asyncio
+async def test_litellm_provider_forwards_responses_to_fixed_local_proxy(settings, monkeypatch):
+    monkeypatch.setenv("FROSTGATE_LITELLM_API_KEY", "litellm-master-key")
+    body = b'{"id":"resp_1","object":"response","output":[]}'
+    provider = FakeResponsesProvider(body)
+    app = create_app(replace(settings, provider="litellm"), http_client=provider)
+    app.state.http_client = provider
+
+    response = await _responses_request(app, {"model": "gpt-4o-mini", "input": "hello"})
+
+    assert response.status_code == 200
+    assert provider.calls[0][1] == "http://127.0.0.1:4000/v1/responses"
+
+
+@pytest.mark.asyncio
+async def test_responses_ignores_client_metadata_paths(settings, monkeypatch):
+    # Codex CLI reports its agent path as ``/root`` in client metadata, which is
+    # bookkeeping and never reaches the model.
+    monkeypatch.setenv("FROSTGATE_OPENAI_API_KEY", "openai-test-key")
+    body = b'{"id":"resp_1","object":"response","output":[]}'
+    provider = FakeResponsesProvider(body)
+    app = create_app(replace(settings, provider="openai"), http_client=provider)
+    app.state.http_client = provider
+
+    response = await _responses_request(
+        app,
+        {
+            "model": "test-model",
+            "input": "hello",
+            "client_metadata": {"agent_name": "/root"},
+        },
+    )
+
+    assert response.status_code == 200
+    assert provider.calls
+
+
+@pytest.mark.asyncio
+async def test_responses_still_blocks_paths_in_model_input(settings, monkeypatch):
+    monkeypatch.setenv("FROSTGATE_OPENAI_API_KEY", "openai-test-key")
+    body = b'{"id":"resp_1","object":"response","output":[]}'
+    provider = FakeResponsesProvider(body)
+    app = create_app(replace(settings, provider="openai"), http_client=provider)
+    app.state.http_client = provider
+
+    response = await _responses_request(app, {"model": "test-model", "input": "cat /etc/passwd"})
+
+    assert response.status_code == 403
+    assert provider.calls == []
+
+
+@pytest.mark.asyncio
 async def test_health_endpoint_remains_public_and_does_not_contact_provider(settings):
     provider = FakeProvider()
     app = create_app(settings, http_client=provider)

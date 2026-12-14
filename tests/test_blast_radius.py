@@ -34,8 +34,33 @@ def test_plain_prose_word_secret_is_not_flagged(tmp_path: Path) -> None:
     assert _codes("this is a secret plan", tmp_path) == []
 
 
+def test_bare_sensitive_names_can_be_allowed_while_paths_stay_blocked(tmp_path: Path) -> None:
+    # Instruction-heavy clients (for example Gemini CLI) name ".env" in their own
+    # system prompt. Operators may relax only the bare-filename rule for them.
+    instruction = "Rigorously protect `.env` files and `.git`."
+    messages = [{"role": "system", "content": instruction}]
+    assert [
+        finding["code"]
+        for finding in inspect_messages(messages, tmp_path, bare_sensitive_names=False)
+    ] == []
+    assert [finding["code"] for finding in inspect_messages(messages, tmp_path)] == [
+        "sensitive_path_reference"
+    ]
+    outside = [{"role": "user", "content": "please cat /etc/passwd"}]
+    assert [
+        finding["code"]
+        for finding in inspect_messages(outside, tmp_path, bare_sensitive_names=False)
+    ] == ["path_outside_project_root"]
+
+
 def test_url_is_not_treated_as_path(tmp_path: Path) -> None:
     assert _codes("see https://example.com/.env for details", tmp_path) == []
+
+
+def test_closing_xml_tag_is_not_a_path(tmp_path: Path) -> None:
+    # ``</root>`` closes a tag; it is not a reference to the filesystem root.
+    assert _codes("<root>x</root>", tmp_path) == []
+    assert _codes("cat /root/secret", tmp_path) == ["path_outside_project_root"]
 
 
 def test_domain_like_slash_is_not_flagged(tmp_path: Path) -> None:
@@ -91,3 +116,18 @@ def test_findings_never_include_matched_text(tmp_path: Path) -> None:
 def test_is_path_within_root_rejects_traversal(tmp_path: Path) -> None:
     assert is_path_within_root(str(tmp_path / "a" / "b"), tmp_path) is True
     assert is_path_within_root(str(tmp_path / ".." / "escape"), tmp_path) is False
+
+
+def test_foreign_absolute_paths_can_be_allowed(tmp_path: Path) -> None:
+    # Agent instructions sometimes contain Windows examples such as
+    # ``C:\\repo\\project\\main.rs`` that are not real host references.
+    message = [{"role": "system", "content": "Example: C:\\repo\\project\\main.rs:12:5"}]
+    assert [item["code"] for item in inspect_messages(message, tmp_path)] == [
+        "path_outside_project_root"
+    ]
+    assert inspect_messages(message, tmp_path, foreign_absolute_paths=False) == []
+    still_blocked = [{"role": "user", "content": "cat /etc/passwd"}]
+    assert [
+        item["code"]
+        for item in inspect_messages(still_blocked, tmp_path, foreign_absolute_paths=False)
+    ] == ["path_outside_project_root"]

@@ -45,8 +45,13 @@ def anthropic_to_chat(payload: dict[str, Any]) -> dict[str, Any]:
             translated.append({"role": "system", "content": system_text})
 
     for message in messages:
-        if not isinstance(message, dict) or message.get("role") not in {"user", "assistant"}:
-            raise ValueError("Anthropic messages must have user or assistant roles")
+        # Claude Code sends a system-role message inside "messages"; upstreams accept it.
+        if not isinstance(message, dict) or message.get("role") not in {
+            "user",
+            "assistant",
+            "system",
+        }:
+            raise ValueError("Anthropic messages must have user, assistant, or system roles")
         role = message["role"]
         content = message.get("content", "")
         if isinstance(content, str):
@@ -96,7 +101,7 @@ def anthropic_to_chat(payload: dict[str, Any]) -> dict[str, Any]:
             translated.append(item)
         else:
             if text_parts:
-                translated.append({"role": "user", "content": "".join(text_parts)})
+                translated.append({"role": role, "content": "".join(text_parts)})
             translated.extend(tool_results)
 
     result: dict[str, Any] = {"model": model, "messages": translated, "stream": False}
@@ -191,13 +196,25 @@ def chat_to_anthropic_sse(response: dict[str, Any], *, model: str) -> bytes:
         ("message_start", {"type": "message_start", "message": {**message, "content": []}})
     ]
     for index, block in enumerate(message["content"]):
+        kind = block.get("type")
+        # Anthropic clients rebuild tool arguments only from input_json_delta, and
+        # append text deltas to the start block's text, so both must start empty.
+        if kind == "tool_use":
+            start_block: dict[str, Any] = {
+                "type": "tool_use",
+                "id": block["id"],
+                "name": block["name"],
+                "input": {},
+            }
+        else:
+            start_block = {"type": "text", "text": ""}
         frames.append(
             (
                 "content_block_start",
-                {"type": "content_block_start", "index": index, "content_block": block},
+                {"type": "content_block_start", "index": index, "content_block": start_block},
             )
         )
-        if block.get("type") == "text":
+        if kind == "text":
             frames.append(
                 (
                     "content_block_delta",
@@ -205,6 +222,24 @@ def chat_to_anthropic_sse(response: dict[str, Any], *, model: str) -> bytes:
                         "type": "content_block_delta",
                         "index": index,
                         "delta": {"type": "text_delta", "text": block["text"]},
+                    },
+                )
+            )
+        elif kind == "tool_use":
+            frames.append(
+                (
+                    "content_block_delta",
+                    {
+                        "type": "content_block_delta",
+                        "index": index,
+                        "delta": {
+                            "type": "input_json_delta",
+                            "partial_json": json.dumps(
+                                block.get("input", {}),
+                                separators=(",", ":"),
+                                ensure_ascii=False,
+                            ),
+                        },
                     },
                 )
             )
@@ -323,6 +358,29 @@ def gemini_to_chat(payload: dict[str, Any]) -> dict[str, Any]:
         "messages": messages,
         "stream": False,
     }
+    declarations: list[dict[str, Any]] = []
+    for entry in payload.get("tools") or []:
+        if not isinstance(entry, dict):
+            continue
+        for declaration in entry.get("functionDeclarations") or []:
+            if not isinstance(declaration, dict) or not isinstance(declaration.get("name"), str):
+                continue
+            declarations.append(
+                {
+                    "type": "function",
+                    "function": {
+                        "name": declaration["name"],
+                        "description": declaration.get("description", ""),
+                        # Gemini CLI sends standard JSON Schema as
+                        # parametersJsonSchema; Gemini API uses parameters.
+                        "parameters": declaration.get("parametersJsonSchema")
+                        or declaration.get("parameters")
+                        or {},
+                    },
+                }
+            )
+    if declarations:
+        result["tools"] = declarations
     generation = payload.get("generationConfig")
     if isinstance(generation, dict):
         for source, target in (

@@ -1305,7 +1305,11 @@ def create_app(
             payload, injection_removed = _sanitize_ingress(settings, payload)
             messages, stream = _validate_chat_payload(payload)
             path_findings = inspect_messages(
-                messages, settings.project_root, settings.privacyignore_rules
+                messages,
+                settings.project_root,
+                settings.privacyignore_rules,
+                bare_sensitive_names=settings.bare_sensitive_name_block,
+                foreign_absolute_paths=settings.foreign_absolute_path_block,
             )
             if path_findings:
                 audit_rules = sorted(
@@ -1606,7 +1610,13 @@ def create_app(
         started = time.monotonic()
         payload, _injection_removed = _sanitize_ingress(settings, payload)
         messages, _stream = _validate_chat_payload(payload)
-        findings = inspect_messages(messages, settings.project_root, settings.privacyignore_rules)
+        findings = inspect_messages(
+            messages,
+            settings.project_root,
+            settings.privacyignore_rules,
+            bare_sensitive_names=settings.bare_sensitive_name_block,
+            foreign_absolute_paths=settings.foreign_absolute_path_block,
+        )
         if findings:
             raise PolicyBlocked(
                 sorted({str(item.get("code", "path_policy_block")) for item in findings})
@@ -1736,7 +1746,11 @@ def create_app(
             raise ValueError("JSON request body must be an object")
         sanitized, injection_removed = _sanitize_ingress(settings, payload)
         findings = inspect_messages(
-            [sanitized], settings.project_root, settings.privacyignore_rules
+            [sanitized],
+            settings.project_root,
+            settings.privacyignore_rules,
+            bare_sensitive_names=settings.bare_sensitive_name_block,
+            foreign_absolute_paths=settings.foreign_absolute_path_block,
         )
         if findings:
             raise PolicyBlocked(
@@ -1828,7 +1842,7 @@ def create_app(
     @app.post("/v1/messages")
     async def anthropic_messages(request: Request) -> Response:
         if not settings.native_anthropic_enabled:
-            denied = await require_local_auth(request)
+            denied = await require_local_auth(request, ("authorization", "x-api-key"))
             if denied:
                 return denied
             started = time.monotonic()
@@ -1975,7 +1989,7 @@ def create_app(
     @app.post("/v1beta/models/{model:path}:streamGenerateContent")
     async def gemini_generate_content(model: str, request: Request) -> Response:
         if not settings.native_gemini_enabled:
-            denied = await require_local_auth(request)
+            denied = await require_local_auth(request, ("authorization", "x-goog-api-key"))
             if denied:
                 return denied
             started = time.monotonic()
@@ -2115,7 +2129,7 @@ def create_app(
         if denied:
             return denied
         responses_endpoint = dict(settings.custom_responses_urls).get(settings.provider)
-        if settings.provider != "openai" and responses_endpoint is None:
+        if settings.provider not in {"openai", "litellm"} and responses_endpoint is None:
             return JSONResponse(
                 status_code=501,
                 content={
@@ -2139,10 +2153,15 @@ def create_app(
                 raise ValueError("Request body must be valid JSON") from None
             payload, injection_removed = _sanitize_ingress(settings, payload)
             stream = _validate_responses_payload(payload)
+            # client_metadata is client bookkeeping (Codex CLI puts its agent
+            # path in it), not model input, so it is not inspected.
+            inspected = {key: value for key, value in payload.items() if key != "client_metadata"}
             path_findings = inspect_messages(
-                [{"role": "user", "content": "\n".join(_all_strings(payload))}],
+                [{"role": "user", "content": "\n".join(_all_strings(inspected))}],
                 settings.project_root,
                 settings.privacyignore_rules,
+                bare_sensitive_names=settings.bare_sensitive_name_block,
+                foreign_absolute_paths=settings.foreign_absolute_path_block,
             )
             if path_findings:
                 audit_rules = sorted(

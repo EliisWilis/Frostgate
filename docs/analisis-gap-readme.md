@@ -1,6 +1,6 @@
 # Analisis gap README Frostgate
 
-README proyek sudah relatif terbuka tentang batas Alpha, protokol yang tersedia, pemisahan token gateway/provider, model discovery, buffering output, risiko residual, dan status 20 modul keamanan. Ia juga menjelaskan bahwa contoh offline hanya memakai respons sintetis dan tidak membuktikan integrasi nyata. Jadi masalah utamanya bukan klaim keamanan berlebihan, melainkan beberapa petunjuk operasional dan bukti interoperabilitas yang perlu dibuat lebih langsung.
+README proyek sudah relatif terbuka tentang batasannya, protokol yang tersedia, pemisahan token gateway/provider, model discovery, buffering output, risiko residual, dan status 20 modul keamanan. Ia juga menjelaskan bahwa contoh offline hanya memakai respons sintetis dan tidak membuktikan integrasi nyata. Jadi masalah utamanya bukan klaim keamanan berlebihan, melainkan beberapa petunjuk operasional dan bukti interoperabilitas yang perlu dibuat lebih langsung.
 
 ## Gap yang perlu ditutup
 

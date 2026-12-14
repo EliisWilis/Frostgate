@@ -37,9 +37,9 @@ test("every supported provider ships a non-empty model catalog", () => {
   assert.equal(total, 706);
 });
 
-test("agent catalog contains the 15 documented clients", () => {
-  assert.equal(AGENTS.length, 15);
-  assert.equal(new Set(AGENTS.map((item) => item.id)).size, 15);
+test("agent catalog contains the 13 supported clients", () => {
+  assert.equal(AGENTS.length, 13);
+  assert.equal(new Set(AGENTS.map((item) => item.id)).size, 13);
 });
 
 test("choosing an agent never enables a native pass-through implicitly", () => {

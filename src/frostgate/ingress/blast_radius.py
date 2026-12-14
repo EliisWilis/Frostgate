@@ -21,7 +21,8 @@ __all__ = ["inspect_messages", "is_path_within_root"]
 # URLs as paths: absolute filesystem paths, explicit ./ or ../ paths, and
 # slash-separated relative paths are the cases worth checking.
 _PATH_TOKEN_RE = re.compile(
-    r"(?<![\w:/])"
+    # ``<`` excludes closing XML tags such as ``</root>``, which are not paths.
+    r"(?<![\w:/<])"
     r"(?:"
     r"(?P<unix>/[A-Za-z0-9._~+@%-]+(?:/[A-Za-z0-9._~+@%-]+)*)"
     r"|(?P<relative>(?:\.{1,2}[\\/])[A-Za-z0-9._~+@%\\/-]+)"
@@ -251,6 +252,9 @@ def inspect_messages(
     messages: Any,
     project_root: str | os.PathLike[str],
     privacyignore_path: str | os.PathLike[str] | Iterable[str] | None = None,
+    *,
+    bare_sensitive_names: bool = True,
+    foreign_absolute_paths: bool = True,
 ) -> list[dict[str, Any]]:
     """Inspect OpenAI-style messages for out-of-root and sensitive paths.
 
@@ -279,7 +283,8 @@ def inspect_messages(
             candidates: list[str] = []
             for source in _decoded_variants(text):
                 candidates.extend(_path_candidates(source))
-                candidates.extend(_bare_sensitive_candidates(source))
+                if bare_sensitive_names:
+                    candidates.extend(_bare_sensitive_candidates(source))
             for candidate in candidates:
                 code: str | None = None
                 for variant in _decoded_variants(candidate):
@@ -291,7 +296,9 @@ def inspect_messages(
                     # through on a POSIX host where ``\`` is an ordinary filename
                     # character. ``is_path_within_root`` canonicalizes ``..``.
                     portable = variant.replace("\\", "/")
-                    if is_foreign_absolute or not is_path_within_root(portable, root):
+                    if (is_foreign_absolute and foreign_absolute_paths) or not is_path_within_root(
+                        portable, root
+                    ):
                         code = "path_outside_project_root"
                         break
                     if _matches_sensitive(portable, patterns, ignore_file):

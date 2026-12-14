@@ -6,11 +6,11 @@ This is a launch kit for the current project, not a promise of GitHub Trending p
 
 ## Project facts to keep consistent
 
-Frostgate is an alpha, loopback-only gateway for AI coding agents, designed to help reduce accidental user-data exposure with bounded, configurable checks on supported requests and responses. It routes requests to one explicitly selected provider and keeps that provider credential in the gateway process or OS keyring instead of each agent's provider settings. It can expose a compatible upstream model catalog through authenticated `GET /v1/models`.
+Frostgate is a loopback-only gateway for AI coding agents, designed to help reduce accidental user-data exposure with bounded, configurable checks on supported requests and responses. It routes requests to one explicitly selected provider and keeps that provider credential in the gateway process or OS keyring instead of each agent's provider settings. It can expose a compatible upstream model catalog through authenticated `GET /v1/models`.
 
 The core service uses Python 3.12+, FastAPI, HTTPX, PyYAML, Typer, and keyring. The optional terminal client is TypeScript 5.6+ on Node.js 20+. Built-in Chat Completions destinations include OpenAI, OpenRouter, Groq, Google, Cerebras, and loopback-only Ollama; trusted OpenAI-compatible Bearer-auth endpoints can also be registered. Opt-in native Anthropic Messages and Gemini adapters handle only mapped subsets; those protocols do not use the generic Chat Completions route.
 
-Keep the boundaries visible in every announcement: the checks help reduce accidental exposure but do not guarantee that user data is protected; this is defense in depth, not an OS sandbox, not a certification, and not a zero-retention guarantee. Provider data that remains after configured checks is still sent to the selected provider. The project is alpha, and individual agent compatibility is not certified.
+Keep the boundaries visible in every announcement: the checks help reduce accidental exposure but do not guarantee that user data is protected; this is defense in depth, not an OS sandbox, not a certification, and not a zero-retention guarantee. Provider data that remains after configured checks is still sent to the selected provider. Individual agent compatibility is not certified.
 
 ## GitHub About metadata
 
@@ -38,7 +38,7 @@ These are proposed product ideas, not current features or growth hacks. Keep the
 
 **1. The problem.** Explain the friction of configuring several coding clients and why separating the local client token from the upstream provider key is a useful control. Avoid claiming that a local proxy prevents all data exposure.
 
-**2. What the project does—and does not do.** Introduce Frostgate as an alpha, loopback-only gateway for AI coding agents that applies bounded, configurable checks to supported requests and responses. State that it selects one configured provider and does not automatically fail over. Explain that the opt-in Anthropic/Gemini adapters map only supported subsets and do not make the generic Chat Completions route natively compatible with those protocols.
+**2. What the project does—and does not do.** Introduce Frostgate as a loopback-only gateway for AI coding agents that applies bounded, configurable checks to supported requests and responses. State that it selects one configured provider and does not automatically fail over. Explain that the opt-in Anthropic/Gemini adapters map only supported subsets and do not make the generic Chat Completions route natively compatible with those protocols.
 
 **3. The request path.** Walk through local bearer authentication, request-size bounds, configured checks, the selected provider call, response inspection, and metadata-only audit events. Explain that responses are buffered before delivery and that heuristics can miss or block content.
 
@@ -100,7 +100,7 @@ Frostgate now has a runnable offline demo: `python examples/offline_demo.py`. It
 
 **3 — Solution and limits**
 
-Frostgate is an alpha, loopback-only OpenAI-compatible gateway with one explicitly selected provider, model discovery where supported, and configurable checks. It is defense in depth, not a sandbox or a zero-retention guarantee.
+Frostgate is a loopback-only OpenAI-compatible gateway with one explicitly selected provider, model discovery where supported, and configurable checks. It is defense in depth, not a sandbox or a zero-retention guarantee.
 
 **4 — Link and feedback**
 
@@ -114,13 +114,13 @@ The design keeps the upstream provider credential in the gateway process or OS k
 
 I added an offline demonstration so people can try the request path without an AI account or API key. It uses synthetic responses to exercise local authentication, model listing, and chat completion. The project uses Python, FastAPI, HTTPX, and a small TypeScript/Node terminal client.
 
-This is alpha software and defense in depth—not a sandbox, certification, or zero-retention promise. Remaining request content is still sent to the configured provider, and individual agent compatibility needs verification.
+This is defense in depth—not a sandbox, certification, or zero-retention promise. Remaining request content is still sent to the configured provider, and individual agent compatibility needs verification.
 
 If you work on coding agents or OpenAI-compatible gateways, I would value feedback on the setup guide, model discovery, and protocol edge cases. The repository is Apache-2.0-licensed: https://github.com/EliisWilis/blue-ice-project
 
 ## Reddit feedback request
 
-I built Frostgate, an alpha local OpenAI-compatible gateway for coding agents. It keeps the upstream credential on the gateway side, supports model discovery where the provider exposes `/models`, and includes an offline demo with synthetic responses.
+I built Frostgate, a local OpenAI-compatible gateway for coding agents. It keeps the upstream credential on the gateway side, supports model discovery where the provider exposes `/models`, and includes an offline demo with synthetic responses.
 
 I am looking for feedback on the setup path and on which agent/provider combinations would be most useful to test next. This is not a sandbox or a zero-retention guarantee; the README lists the current limits. I am the project author, and I will follow this community's self-promotion rules.
 
@@ -128,7 +128,7 @@ Project: https://github.com/EliisWilis/blue-ice-project
 
 ## Discord / Telegram feedback request
 
-Hi, I built Frostgate, an alpha local gateway for coding agents using OpenAI-compatible provider APIs. The repo now includes an offline demo that exercises local auth, model listing, and chat completion with synthetic responses—no provider key or network call required.
+Hi, I built Frostgate, a local gateway for coding agents using OpenAI-compatible provider APIs. The repo now includes an offline demo that exercises local auth, model listing, and chat completion with synthetic responses—no provider key or network call required.
 
 If project sharing is allowed in this channel, could you take a look at the quick start and tell me where setup is unclear? I would also appreciate reproducible feedback about one specific agent/provider combination. It is defense in depth, not a sandbox or a zero-retention promise.
 

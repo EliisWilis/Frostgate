@@ -5,6 +5,7 @@ import pytest
 from frostgate.protocol_adapters import (
     anthropic_to_chat,
     chat_to_anthropic,
+    chat_to_anthropic_sse,
     chat_to_gemini,
     gemini_to_chat,
 )
@@ -39,6 +40,19 @@ def test_anthropic_messages_translation_preserves_system_tools_and_results():
     assert payload["messages"][2]["tool_calls"][0]["function"]["name"] == "lookup"
     assert payload["messages"][3]["role"] == "tool"
     assert payload["tools"][0]["type"] == "function"
+
+
+def test_anthropic_messages_accepts_system_role_inside_messages():
+    payload = anthropic_to_chat(
+        {
+            "model": "claude-test",
+            "messages": [
+                {"role": "user", "content": [{"type": "text", "text": "Hello"}]},
+                {"role": "system", "content": [{"type": "text", "text": "Gateway preamble"}]},
+            ],
+        }
+    )
+    assert payload["messages"][1] == {"role": "system", "content": "Gateway preamble"}
 
 
 def test_chat_to_anthropic_maps_text_and_tool_use():
@@ -154,3 +168,115 @@ def test_gemini_adapter_rejects_unmapped_multimodal_parts():
                 ]
             }
         )
+
+
+def _sse_events(raw: bytes) -> list[tuple[str, dict]]:
+    import json
+
+    events: list[tuple[str, dict]] = []
+    for chunk in raw.decode("utf-8").split("\n\n"):
+        if not chunk.strip():
+            continue
+        name = ""
+        data = ""
+        for line in chunk.splitlines():
+            if line.startswith("event: "):
+                name = line[len("event: ") :]
+            elif line.startswith("data: "):
+                data = line[len("data: ") :]
+        events.append((name, json.loads(data)))
+    return events
+
+
+def test_anthropic_sse_streams_tool_input_as_json_delta():
+    # Anthropic clients rebuild tool arguments only from input_json_delta.
+    # Sending the full input inside content_block_start leaves it empty.
+    response = {
+        "id": "chatcmpl-1",
+        "model": "gpt-test",
+        "choices": [
+            {
+                "index": 0,
+                "message": {
+                    "role": "assistant",
+                    "content": None,
+                    "tool_calls": [
+                        {
+                            "id": "call_1",
+                            "type": "function",
+                            "function": {
+                                "name": "Read",
+                                "arguments": '{"file_path":"/tmp/note.txt"}',
+                            },
+                        }
+                    ],
+                },
+                "finish_reason": "tool_calls",
+            }
+        ],
+        "usage": {"prompt_tokens": 10, "completion_tokens": 5},
+    }
+    events = _sse_events(chat_to_anthropic_sse(response, model="claude-test"))
+    start = next(data for name, data in events if name == "content_block_start")
+    assert start["content_block"]["type"] == "tool_use"
+    assert start["content_block"]["input"] == {}
+    deltas = [
+        data["delta"]
+        for name, data in events
+        if name == "content_block_delta" and data["delta"]["type"] == "input_json_delta"
+    ]
+    assert deltas == [{"type": "input_json_delta", "partial_json": '{"file_path":"/tmp/note.txt"}'}]
+
+
+def test_anthropic_sse_text_block_starts_empty():
+    response = {
+        "id": "chatcmpl-2",
+        "model": "gpt-test",
+        "choices": [
+            {
+                "index": 0,
+                "message": {"role": "assistant", "content": "hello"},
+                "finish_reason": "stop",
+            }
+        ],
+        "usage": {"prompt_tokens": 1, "completion_tokens": 1},
+    }
+    events = _sse_events(chat_to_anthropic_sse(response, model="claude-test"))
+    start = next(data for name, data in events if name == "content_block_start")
+    assert start["content_block"] == {"type": "text", "text": ""}
+    delta = next(data["delta"] for name, data in events if name == "content_block_delta")
+    assert delta == {"type": "text_delta", "text": "hello"}
+
+
+def test_gemini_function_declarations_are_forwarded_as_chat_tools():
+    # Without this mapping the model never sees the tool schema and invents its
+    # own text encoding instead of calling a function.
+    schema = {
+        "type": "object",
+        "properties": {"file_path": {"type": "string"}},
+        "required": ["file_path"],
+    }
+    payload = gemini_to_chat(
+        {
+            "contents": [{"role": "user", "parts": [{"text": "read the file"}]}],
+            "tools": [
+                {
+                    "functionDeclarations": [
+                        {
+                            "name": "read_file",
+                            "description": "Read a file",
+                            # Gemini CLI sends standard JSON Schema under
+                            # parametersJsonSchema, not Gemini's parameters field.
+                            "parametersJsonSchema": schema,
+                        }
+                    ]
+                }
+            ],
+        }
+    )
+    assert payload["tools"] == [
+        {
+            "type": "function",
+            "function": {"name": "read_file", "description": "Read a file", "parameters": schema},
+        }
+    ]

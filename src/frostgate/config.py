@@ -17,7 +17,7 @@ from urllib.parse import urlsplit
 
 import yaml
 
-_ALLOWED_PROVIDERS = {"openai", "openrouter", "groq", "google", "cerebras", "ollama"}
+_ALLOWED_PROVIDERS = {"openai", "openrouter", "groq", "google", "cerebras", "ollama", "litellm"}
 _PROVIDER_NAME_RE = re.compile(r"^[a-z][a-z0-9_-]{1,47}$")
 _TOOL_NAME_RE = re.compile(r"^[a-z][a-z0-9_]{1,47}$")
 _TOOL_PARAMETER_RE = re.compile(r"^[a-z][a-z0-9_]{0,47}$")
@@ -103,6 +103,8 @@ class Settings:
     agentic_max_file_bytes: int = 200_000
     agent_restore_secrets_mode: str = "block_unsafe"
     injection_guard_enabled: bool = True
+    bare_sensitive_name_block: bool = True
+    foreign_absolute_path_block: bool = True
     encoded_secret_check_enabled: bool = False
     provenance_signing_enabled: bool = False
     provenance_key_path: Path | None = None
@@ -149,6 +151,8 @@ def default_config(home: Path | None = None) -> dict[str, Any]:
         "credentialed_tools_enabled": False,
         "credentialed_tools": [],
         "injection_guard_enabled": True,
+        "bare_sensitive_name_block": True,
+        "foreign_absolute_path_block": True,
         "encoded_secret_check_enabled": False,
         "provenance_signing_enabled": False,
         "traffic_jitter_enabled": False,
@@ -559,6 +563,8 @@ def load_settings(config_path: str | os.PathLike[str] | None = None) -> Settings
         "agentic_enabled",
         "credentialed_tools_enabled",
         "injection_guard_enabled",
+        "bare_sensitive_name_block",
+        "foreign_absolute_path_block",
         "encoded_secret_check_enabled",
         "provenance_signing_enabled",
         "traffic_jitter_enabled",
@@ -706,6 +712,8 @@ def load_settings(config_path: str | os.PathLike[str] | None = None) -> Settings
         agentic_max_file_bytes=merged["agentic_max_file_bytes"],
         agent_restore_secrets_mode=agent_restore_secrets_mode,
         injection_guard_enabled=merged["injection_guard_enabled"],
+        bare_sensitive_name_block=merged["bare_sensitive_name_block"],
+        foreign_absolute_path_block=merged["foreign_absolute_path_block"],
         encoded_secret_check_enabled=merged["encoded_secret_check_enabled"],
         provenance_signing_enabled=merged["provenance_signing_enabled"],
         provenance_key_path=Path(os.path.abspath(Path(provenance_key_raw).expanduser())),
@@ -782,6 +790,7 @@ def resolve_provider_key(settings: Settings, provider: str | None = None) -> str
             "google": "FROSTGATE_GOOGLE_API_KEY",
             "anthropic": "FROSTGATE_ANTHROPIC_API_KEY",
             "cerebras": "FROSTGATE_CEREBRAS_API_KEY",
+            "litellm": "FROSTGATE_LITELLM_API_KEY",
         }.get(
             selected_provider,
             f"FROSTGATE_CUSTOM_{selected_provider.upper().replace('-', '_')}_API_KEY",

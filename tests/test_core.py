@@ -461,6 +461,37 @@ async def test_router_rejects_request_supplied_destination_and_does_not_fail_ove
 
 
 @pytest.mark.asyncio
+async def test_router_targets_fixed_local_litellm_for_chat_and_models():
+    client = FakeClient()
+    result = await forward_chat(
+        {"model": "gpt-4o-mini", "messages": [{"role": "user", "content": "hello"}]},
+        provider="litellm",
+        api_key="litellm-master-key",
+        client=client,
+    )
+    assert result["choices"]
+    assert client.calls[0][0] == "http://127.0.0.1:4000/v1/chat/completions"
+    assert client.calls[0][1]["headers"]["Authorization"] == "Bearer litellm-master-key"
+
+    models_client = FakeStreamingClient(
+        FakeStreamingResponse([b'{"data":[{"id":"gpt-4o-mini","object":"model"}]}'])
+    )
+    models = await forward_models("litellm", "litellm-master-key", models_client)
+    assert models[0]["id"] == "gpt-4o-mini"
+    assert models_client.calls[0][1] == "http://127.0.0.1:4000/v1/models"
+
+
+@pytest.mark.asyncio
+async def test_responses_targets_fixed_local_litellm():
+    client = FakeClient()
+    result = await forward_responses(
+        "litellm", {"model": "gpt-4o-mini", "input": "hello"}, "litellm-master-key", client
+    )
+    assert isinstance(result, dict)
+    assert client.calls[0][0] == "http://127.0.0.1:4000/v1/responses"
+
+
+@pytest.mark.asyncio
 async def test_router_reads_streaming_response_within_configured_limit():
     response = FakeStreamingResponse([b'{"choices": [{"message": {"content": "ok"}}]}'])
     client = FakeStreamingClient(response)

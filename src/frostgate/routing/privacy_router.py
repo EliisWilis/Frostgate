@@ -30,8 +30,14 @@ _PROVIDER_URLS: dict[str, str] = {
     "cerebras": "https://api.cerebras.ai/v1/chat/completions",
     # Deliberately local-only and fixed. Callers cannot supply an Ollama URL.
     "ollama": "http://127.0.0.1:11434/v1/chat/completions",
+    # Local LiteLLM proxy; the key is its master/virtual key, never an upstream key.
+    "litellm": "http://127.0.0.1:4000/v1/chat/completions",
+}
+_RESPONSES_URLS: dict[str, str] = {
+    "litellm": "http://127.0.0.1:4000/v1/responses",
 }
 _CLOUD_PROVIDERS = frozenset({"openai", "openrouter", "groq", "google", "cerebras"})
+_KEY_REQUIRED_PROVIDERS = _CLOUD_PROVIDERS | {"litellm"}
 _BLOCKED_ROUTING_FIELDS = frozenset(
     {"url", "api_url", "base_url", "api_base", "endpoint", "provider_url"}
 )
@@ -457,7 +463,7 @@ async def forward_chat(
         raise ValueError("payload must be a JSON object")
     if type(max_response_bytes) is not int or not 1_024 <= max_response_bytes <= 64_000_000:
         raise ValueError("max_response_bytes must be between 1024 and 64000000")
-    if selected in _CLOUD_PROVIDERS or custom_endpoint:
+    if selected in _KEY_REQUIRED_PROVIDERS or custom_endpoint:
         if not isinstance(api_key, str) or not api_key.strip():
             raise ValueError("api_key is required for the selected cloud provider")
     elif api_key is not None and (not isinstance(api_key, str) or not api_key.strip()):
@@ -537,10 +543,14 @@ async def forward_responses(
     if type(max_response_bytes) is not int or not 1_024 <= max_response_bytes <= 64_000_000:
         raise ValueError("max_response_bytes must be between 1024 and 64000000")
     if endpoint_url is None:
-        if provider != "openai":
+        if provider == "openai":
+            endpoint = "https://api.openai.com/v1/responses"
+            body = _request_body("openai", payload)
+        elif provider in _RESPONSES_URLS:
+            endpoint = _RESPONSES_URLS[provider]
+            body = _request_body(provider, payload)
+        else:
             raise ValueError("native Responses endpoint is not configured for this provider")
-        endpoint = "https://api.openai.com/v1/responses"
-        body = _request_body("openai", payload)
     else:
         if provider == "openai" or provider in _PROVIDER_URLS:
             raise ValueError("custom Responses URL cannot override a built-in provider")

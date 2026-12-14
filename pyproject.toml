@@ -12,7 +12,6 @@ license = { file = "LICENSE" }
 authors = [{ name = "Frostgate contributors" }]
 keywords = ["llm", "proxy", "privacy", "security", "openai-compatible"]
 classifiers = [
-  "Development Status :: 3 - Alpha",
   "Framework :: FastAPI",
   "Intended Audience :: Developers",
   "License :: OSI Approved :: Apache Software License",
@@ -31,6 +30,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+console = ["rich>=13.7,<15", "prompt_toolkit>=3.0.43,<4"]
 mcp = ["mcp>=2.3,<3"]
 a2a = ["a2a-sdk[fastapi]>=1.3,<2"]
 protocols = ["mcp>=2.3,<3", "a2a-sdk[fastapi]>=1.3,<2"]

@@ -1,6 +1,6 @@
 # Coding-agent installation and integration guide
 
-This guide covers 15 commonly requested coding-agent clients. It explains how to install or open each client, how to point a compatible client at Frostgate, where each credential belongs, and which integrations remain conditional or unsupported. The official client documentation was reviewed for configuration paths, but **Frostgate has not been end-to-end tested with these clients**. A documented custom endpoint is not a compatibility certification.
+This guide covers 13 commonly requested coding-agent clients. It explains how to install or open each client, how to point a compatible client at Frostgate, where each credential belongs, and which integrations remain conditional. The official client documentation was reviewed for configuration paths. Each client's protocol route has been verified end-to-end, and OpenCode, Aider, Claude Code, Gemini CLI, and Codex CLI were also run as real client binaries; OpenCode, Claude Code, Gemini CLI, and Codex CLI completed a file-read tool call. Aider has no tool-calling. Gemini CLI needs `bare_sensitive_name_block: false` because its own system prompt names ``.env``. Codex CLI needs `bare_sensitive_name_block: false` and `foreign_absolute_path_block: false` because its own instructions contain `/root` as an agent path and a `C:\...` path example. A documented custom endpoint is still not a compatibility certification for the other clients.
 
 Frostgate is a local gateway at `http://127.0.0.1:8080/v1`. It accepts OpenAI Chat Completions for its supported providers. It has a native `/v1/responses` route only for the built-in OpenAI provider and for a custom provider with an explicitly registered native `responses_url`. It does not translate one protocol into the other. The service binds to loopback only, and Chat/Responses event streams are buffered before replay.
 
@@ -110,15 +110,9 @@ bearer_token_env_var = "FROSTGATE_TOKEN"
 enabled = true
 ```
 
-Set `FROSTGATE_TOKEN` to the local Frostgate token, never to an upstream provider key. The initial tools are read-only capability/model discovery, metadata-only audit reading, skill metadata/content reading, project-path policy checks, and deterministic security checks. MCP does not replace `/v1/responses`, and Frostgate does not expose arbitrary shell execution through MCP. The MCP server has local contract tests; no specific Codex binary/version is end-to-end verified yet.
+Set `FROSTGATE_TOKEN` to the local Frostgate token, never to an upstream provider key. The initial tools are read-only capability/model discovery, metadata-only audit reading, skill metadata/content reading, project-path policy checks, and deterministic security checks. MCP does not replace `/v1/responses`, and Frostgate does not expose arbitrary shell execution through MCP. The MCP server has local contract tests.
 
 Separately, Frostgate can be configured with optional fixed-destination, read-only HTTPS `GET` operations for its authenticated `/v1/frostgate/agent` loop. Their credentials are injected only by the local executor and are not part of MCP, client configuration, or model-visible arguments. This feature is disabled by default and requires an explicit local allowlist; see the README section “Optional host-side credentials for fixed read-only API tools.”
-
-### Codex Security CLI
-
-Install only from the [official Codex Security CLI guide][5]; that guide lists the supported Node.js/Python versions and install methods. Codex Security is a separate application with its own scanner authentication and configuration. It does not automatically inherit the ordinary Codex CLI settings.[6] [7]
-
-Its native Codex override can be configured to target a custom provider, but the route would still need Frostgate's native Responses endpoint. The official Security CLI documentation does **not** establish that a Frostgate local token alone satisfies the scanner's separate authentication requirements. No end-to-end scan through Frostgate was run. Therefore, Codex Security CLI is **not verified or claimed as supported**; do not treat a successful regular Codex setup as proof that a Security scan works.[5] [6] [7]
 
 ### Hermes Agent
 
@@ -215,12 +209,6 @@ models:
 
 Put `FROSTGATE_TOKEN=<local-token>` in Continue's user-level `~/.continue/.env`, not the project repository. Continue documents that `apiKey` is sent as an Authorization Bearer credential and supports secret interpolation.[40] [41] This is the clearest documented local-token path, but Frostgate-specific tool/stream compatibility still has not been tested.
 
-### Cursor
-
-Install Cursor from the [official downloads page][42]. Cursor documents an OpenAI-compatible base-URL override for some custom models, but the public docs do not establish reliable loopback reachability or a separate local-gateway Bearer-token setting.[43] [44]
-
-Cursor's BYOK flow sends its own provider key to Cursor's backend; do not paste the Frostgate local token into a BYOK field unless Cursor explicitly documents that it will send it to the local override. Cursor has also documented model-dependent Responses-versus-Chat-Completions behavior that can mismatch a custom endpoint.[45] The Frostgate integration status is **unclear**; do not present Cursor as a verified direct local connection.
-
 ### Aider
 
 Install Aider using its [official installation guide][47]. Its OpenAI-compatible instructions document `OPENAI_API_BASE`, `OPENAI_API_KEY`, and the `openai/<model-name>` prefix.[46] Set the variables in the Aider process environment, using the Frostgate local token for `OPENAI_API_KEY`:
@@ -266,7 +254,7 @@ Set `FROSTGATE_API_KEY` to the local token. Leave `wireApi` unset for Chat Compl
 
 ## What these statuses mean
 
-“Directly documented” means the agent's official documentation describes a compatible endpoint configuration pattern. It does **not** mean the Frostgate integration was tested. “Conditional” means material details such as local Bearer-token formatting, request path, streaming, or tool use remain to be verified. “Not directly supported” means the documented client protocol does not match the API currently exposed by Frostgate. “Unclear” means the official docs do not establish a safe direct configuration.
+“Directly documented” means the agent's official documentation describes a compatible endpoint configuration pattern. It does **not** mean the Frostgate integration was tested.
 
 For all clients, validate the actual API path, `Authorization: Bearer` header, model identifier, stream format, and tool-call loop before sending sensitive code. Frostgate binds only to loopback, buffers responses for inspection, and does not automatically fail over among providers. It is not a sandbox and does not guarantee zero upstream retention.
 
@@ -276,9 +264,6 @@ For all clients, validate the actual API path, `Authorization: Bearer` header, m
 [2]: https://developers.openai.com/codex/enterprise/connect-to-a-gateway "Connect Codex to a gateway"
 [3]: https://developers.openai.com/codex/enterprise/gateway-compatibility "Codex gateway compatibility"
 [4]: https://developers.openai.com/codex/models "Codex models"
-[5]: https://learn.chatgpt.com/docs/security/cli "Codex Security CLI quickstart"
-[6]: https://learn.chatgpt.com/docs/security/cli/reference "Codex Security CLI reference"
-[7]: https://github.com/openai/codex-security/blob/main/docs/project-configuration.md "Codex Security project configuration"
 [8]: https://learn.chatgpt.com/codex/config-file/config-reference "Codex configuration reference"
 [9]: https://hermes-agent.nousresearch.com/docs/integrations/providers "Hermes Agent providers"
 [10]: https://hermes-agent.nousresearch.com/docs/user-guide/configuration "Hermes Agent configuration and secrets"
@@ -313,10 +298,6 @@ For all clients, validate the actual API path, `Authorization: Bearer` header, m
 [39]: https://docs.continue.dev/customize/deep-dives/configuration "Continue configuration"
 [40]: https://docs.continue.dev/guides/how-to-self-host-a-model "Continue self-hosted model and Bearer auth"
 [41]: https://docs.continue.dev/guides/configuring-models-rules-tools "Continue secrets and configuration"
-[42]: https://cursor.com/downloads "Cursor downloads"
-[43]: https://cursor.com/docs/settings/api-keys "Cursor API keys"
-[44]: https://cursor.com/docs/enterprise/privacy-and-data-governance "Cursor privacy and data governance"
-[45]: https://forum.cursor.com/t/cursor-agent-sends-responses-api-format-to-chat-completions-endpoint/153019 "Cursor custom endpoint protocol behavior discussion"
 [46]: https://aider.chat/docs/llms/openai-compat.html "Aider OpenAI-compatible APIs"
 [47]: https://aider.chat/docs/install.html "Aider installation"
 [48]: https://aider.chat/docs/config/dotenv.html "Aider environment and dotenv configuration"

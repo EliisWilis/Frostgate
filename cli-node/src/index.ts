@@ -76,6 +76,7 @@ function printHelp(): void {
       "  frostgate-node models [--port N]     Query local /v1/models\n" +
       "  frostgate-node capabilities          Show the local capability document\n" +
       "  frostgate-node setup                 Interactive provider, model, settings, and agent wizard\n" +
+      "  frostgate-node console [--port N]    Interactive prompt security console\n" +
       "  frostgate-node init [options]        Create local policy and auth token\n" +
       "  frostgate-node start [options]       Start the local proxy\n" +
       "  frostgate-node config list|get|set   Inspect or update policy settings\n" +
@@ -370,6 +371,7 @@ async function interactive(options: Options): Promise<void> {
 }
 
 const delegated = new Set([
+  "console",
   "init",
   "start",
   "audit",

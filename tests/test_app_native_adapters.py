@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import dataclasses
 from pathlib import Path
 
 import httpx
@@ -82,6 +83,43 @@ async def test_anthropic_messages_endpoint_translates_through_gateway(settings, 
     assert response.json()["type"] == "message"
     assert response.json()["content"][0]["text"] == "Returned __FROSTGATE_SEC_001__"
     assert provider.calls[0][1]["json"]["messages"][0]["role"] == "user"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("path", "payload", "header_name"),
+    [
+        (
+            "/v1/messages",
+            {
+                "model": "claude-test",
+                "max_tokens": 20,
+                "messages": [{"role": "user", "content": "Hello"}],
+            },
+            "x-api-key",
+        ),
+        (
+            "/v1beta/models/gemini-test:generateContent",
+            {"contents": [{"role": "user", "parts": [{"text": "Hello"}]}]},
+            "x-goog-api-key",
+        ),
+    ],
+)
+async def test_translated_native_adapters_accept_native_auth_headers(
+    settings, monkeypatch, path, payload, header_name
+):
+    monkeypatch.setenv("FROSTGATE_GROQ_API_KEY", "groq-test-key")
+    settings.token_path.write_text("0123456789abcdef0123456789abcdef", encoding="ascii")
+    settings.token_path.chmod(0o600)
+    provider = FakeProvider()
+    app = create_app(dataclasses.replace(settings, require_local_auth=True), http_client=provider)
+    app.state.http_client = provider
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        response = await client.post(
+            path, json=payload, headers={header_name: "0123456789abcdef0123456789abcdef"}
+        )
+    assert response.status_code == 200
 
 
 @pytest.mark.asyncio

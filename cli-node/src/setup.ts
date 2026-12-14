@@ -11,7 +11,7 @@ import {
   type AgentOption,
 } from "./agents.js";
 import { PROVIDERS, modelChoices, providerById, type ProviderOption } from "./providers.js";
-import { bold, dim, promptConfirm, promptMultiSelect, promptSelect, promptText } from "./ui.js";
+import { bold, dim, divider, green, promptConfirm, promptMultiSelect, promptSelect, promptText } from "./ui.js";
 
 export interface CustomProvider {
   name: string;
@@ -199,15 +199,16 @@ export function formatSummary(plan: SetupPlan): string[] {
         ? "No provider key is needed for Ollama."
         : `export ${providerById(plan.provider)?.keyEnv ?? "FROSTGATE_PROVIDER_API_KEY"}="<your key>"`;
   const enabled = TOGGLES.filter((toggle) => plan.toggles[toggle.key] === true).map((toggle) => toggle.label);
+  const row = (name: string, value: string): string => `${dim(name.padEnd(12))} ${value}`;
   return [
-    `${dim("Provider:")} ${provider}${plan.custom === undefined ? "" : ` (${plan.custom.url})`}`,
-    `${dim("Model:")} ${plan.model}`,
-    `${dim("Project:")} ${plan.projectRoot}`,
-    `${dim("Port:")} ${plan.port}`,
-    `${dim("Agent:")} ${plan.agent.name}`,
-    `${dim("Enabled:")} ${enabled.length === 0 ? "defaults only" : enabled.join(", ")}`,
-    `${dim("Provider key:")} ${keyLine}`,
-    `${dim("Start:")} frostgate start --port ${plan.port}`,
+    row("Provider", provider + (plan.custom === undefined ? "" : ` (${plan.custom.url})`)),
+    row("Model", plan.model),
+    row("Project", plan.projectRoot),
+    row("Port", String(plan.port)),
+    row("Agent", plan.agent.name),
+    row("Enabled", enabled.length === 0 ? "defaults only" : enabled.join(", ")),
+    row("Provider key", keyLine),
+    row("Start", `frostgate start --port ${plan.port}`),
   ];
 }
 
