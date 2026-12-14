@@ -475,7 +475,10 @@ def config_set(
         allowed = set(default_config().keys())
         if key not in allowed:
             raise ConfigurationError("Unknown setting name.")
-        parsed = yaml.safe_load(value)
+        try:
+            parsed = yaml.safe_load(value)
+        except yaml.YAMLError:
+            raise ConfigurationError("Setting value must be valid YAML.") from None
         candidate = {**raw, key: parsed}
         _validate_config_candidate(path, candidate)
         _write_private_config(path, candidate)

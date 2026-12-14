@@ -458,7 +458,7 @@ frostgate-node config list
 
 `chat` and `agent` accept `--port N`, `--model NAME`, `--system TEXT`, and `--json`. In interactive mode, `--agent` routes plain input to the read-only agent endpoint instead of chat. `models` and `capabilities` accept `--port N`. Run `frostgate-node help` for the full command list, including delegated `init`, `start`, `audit`, `provider`, `doctor`, `mcp`, `git`, `snapshot`, `provenance`, `honey-token`, and `config` commands.
 
-`frostgate-node setup` runs the interactive wizard for the provider, model, optional controls, and one of 15 documented agents. It writes only through the validated Python CLI and never stores a provider key in YAML. See [cli-node/README.md](cli-node/README.md) for the wizard details.
+`frostgate-node setup` runs the interactive wizard for the provider, model, optional controls, and one of 13 selectable agents. It writes only through the validated Python CLI and never stores a provider key in YAML. See [cli-node/README.md](cli-node/README.md) for the wizard details.
 
 ### Interactive security console
 

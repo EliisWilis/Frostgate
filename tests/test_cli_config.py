@@ -91,6 +91,22 @@ def test_config_set_rejects_invalid_value_without_writing(
     assert load_settings(path).agentic_max_steps == 6
 
 
+def test_config_set_rejects_malformed_yaml_without_traceback(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = _config(tmp_path)
+    original = path.read_text(encoding="utf-8")
+
+    with pytest.raises(typer.Exit) as exc_info:
+        config_set("model", "[broken", config=path)
+
+    assert exc_info.value.exit_code == 2
+    error = capsys.readouterr().err
+    assert "valid YAML" in error
+    assert "ParserError" not in error
+    assert path.read_text(encoding="utf-8") == original
+
+
 def test_config_set_rejects_unknown_key(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     with pytest.raises(typer.Exit):
         config_set("not_a_setting", "1", config=_config(tmp_path))
