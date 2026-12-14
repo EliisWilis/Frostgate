@@ -44,7 +44,7 @@ export FROSTGATE_OPENROUTER_API_KEY="..."
 /path/to/Frostgate/docker/frostgate up -d
 ```
 
-The wrapper passes `FROSTGATE_OPENAI_API_KEY`, `FROSTGATE_OPENROUTER_API_KEY`, `FROSTGATE_GROQ_API_KEY`, `FROSTGATE_GOOGLE_API_KEY`, and `FROSTGATE_CEREBRAS_API_KEY` from the host. A custom provider key needs a matching entry under `environment` in `compose.yaml`.
+The wrapper passes `FROSTGATE_OPENAI_API_KEY`, `FROSTGATE_OPENROUTER_API_KEY`, `FROSTGATE_GROQ_API_KEY`, `FROSTGATE_GOOGLE_API_KEY`, `FROSTGATE_CEREBRAS_API_KEY`, and `FROSTGATE_LITELLM_API_KEY` from the host. A custom provider key needs a matching entry under `environment` in `compose.yaml`.
 
 Logs and shutdown:
 

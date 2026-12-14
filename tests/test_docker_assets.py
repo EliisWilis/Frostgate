@@ -20,6 +20,7 @@ def test_compose_keeps_the_proxy_on_host_network() -> None:
         assert any(item.endswith(":${FROSTGATE_PROJECT}") for item in service["volumes"])
         assert service["working_dir"].startswith("${FROSTGATE_PROJECT")
         assert "FROSTGATE_HOST_BINARIES" in service["environment"]
+        assert "FROSTGATE_LITELLM_API_KEY" in service["environment"]
     proxy = services["proxy"]
     assert proxy["command"][:3] == ["start", "--host", "127.0.0.1"]
     assert services["setup"]["profiles"] == ["tools"]
