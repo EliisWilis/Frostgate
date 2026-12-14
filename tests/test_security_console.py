@@ -3,6 +3,7 @@ from __future__ import annotations
 import io
 
 import pytest
+from typer.main import get_command
 from typer.testing import CliRunner
 
 from frostgate.cli import app
@@ -167,11 +168,10 @@ def test_console_is_registered_in_frostgate_help() -> None:
 
 
 def test_console_help_exposes_proxy_options() -> None:
-    result = CliRunner().invoke(app, ["console", "--help"])
+    command = get_command(app).commands["console"]
+    options = {option for parameter in command.params for option in parameter.opts}
 
-    assert result.exit_code == 0
-    assert "--port" in result.output
-    assert "--config" in result.output
+    assert {"--port", "--config"} <= options
 
 
 def test_disabled_injection_scanner_does_not_block_keyword_heuristic() -> None:
