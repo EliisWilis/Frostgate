@@ -19,6 +19,14 @@ _DEFAULT_MODEL = "llama3.2"
 _REQUEST_TIMEOUT_SECONDS = 8.0
 _MAX_INPUT_CHARS = 100_000
 _MAX_MODEL_CHARS = 128
+# Conservative defaults so a quantized model stays inside a 1-2 GB budget:
+# the context window and output length dominate the KV-cache and peak memory.
+_DEFAULT_NUM_CTX = 2048
+_MIN_NUM_CTX = 512
+_MAX_NUM_CTX = 8192
+_MAX_NUM_PREDICT = 256
+# Unload the model shortly after use so idle RAM returns to the rest of the machine.
+_KEEP_ALIVE = "30s"
 
 
 def _validate_loopback_url(url: str) -> bool:
@@ -47,11 +55,15 @@ async def summarize_locally(
     enabled: bool = False,
     model: str = _DEFAULT_MODEL,
     client: Any | None = None,
+    num_ctx: int = _DEFAULT_NUM_CTX,
 ) -> str | None:
     """Ask a local Ollama instance to summarize text, or return ``None``.
 
     The feature is opt-in. Network calls are restricted to the fixed
     ``127.0.0.1:11434`` Ollama endpoint and bounded by an eight-second timeout.
+    The request caps ``num_ctx`` (512-8192, default 2048) and ``num_predict``
+    (256), and asks Ollama to unload the model after 30 seconds, so a quantized
+    model stays inside a small memory budget.
     An optional async HTTP client may be injected for reuse or testing; it must
     provide ``await client.post(url, json=..., timeout=..., follow_redirects=False)``
     and return a response with an integer ``status_code`` and ``json()`` method.
@@ -75,6 +87,8 @@ async def summarize_locally(
         or any(ord(character) < 32 for character in model)
     ):
         return None
+    if type(num_ctx) is not int or not _MIN_NUM_CTX <= num_ctx <= _MAX_NUM_CTX:
+        return None
     if not _validate_loopback_url(_OLLAMA_URL):
         return None
 
@@ -83,7 +97,13 @@ async def summarize_locally(
         "facts, constraints, and uncertainty; do not invent information.\n\n"
         f"{text}"
     )
-    payload = {"model": model.strip(), "prompt": prompt, "stream": False}
+    payload = {
+        "model": model.strip(),
+        "prompt": prompt,
+        "stream": False,
+        "options": {"num_ctx": num_ctx, "num_predict": _MAX_NUM_PREDICT},
+        "keep_alive": _KEEP_ALIVE,
+    }
 
     try:
         async with asyncio.timeout(_REQUEST_TIMEOUT_SECONDS):

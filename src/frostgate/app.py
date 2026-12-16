@@ -531,6 +531,7 @@ def create_app(
             enabled=True,
             model=settings.hybrid_summarize_model,
             client=app.state.http_client,
+            num_ctx=settings.hybrid_summarize_num_ctx,
         )
         if (
             isinstance(summary, str)
@@ -1051,6 +1052,7 @@ def create_app(
                         "loopback_only": True,
                         "model": settings.hybrid_summarize_model,
                         "min_chars": settings.hybrid_summarize_min_chars,
+                        "num_ctx": settings.hybrid_summarize_num_ctx,
                         "fail_closed": settings.hybrid_summarize_fail_closed,
                     },
                     "indonesian_pii_redaction": {

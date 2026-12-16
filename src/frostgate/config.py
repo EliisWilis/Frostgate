@@ -120,6 +120,7 @@ class Settings:
     hybrid_summarize_model: str = "llama3.2"
     hybrid_summarize_min_chars: int = 4000
     hybrid_summarize_fail_closed: bool = True
+    hybrid_summarize_num_ctx: int = 2048
     ast_anonymize_enabled: bool = False
     ast_anonymize_identifiers: tuple[tuple[str, str], ...] = ()
     credentialed_tools_enabled: bool = False
@@ -165,6 +166,7 @@ def default_config(home: Path | None = None) -> dict[str, Any]:
         "hybrid_summarize_model": "llama3.2",
         "hybrid_summarize_min_chars": 4000,
         "hybrid_summarize_fail_closed": True,
+        "hybrid_summarize_num_ctx": 2048,
         "ast_anonymize_enabled": False,
         "ast_anonymize_identifiers": {},
         "custom_providers": [],
@@ -602,6 +604,11 @@ def load_settings(config_path: str | os.PathLike[str] | None = None) -> Settings
         or not 256 <= merged["hybrid_summarize_min_chars"] <= 1_000_000
     ):
         raise ConfigurationError("hybrid_summarize_min_chars must be between 256 and 1000000")
+    if (
+        type(merged["hybrid_summarize_num_ctx"]) is not int
+        or not 512 <= merged["hybrid_summarize_num_ctx"] <= 8192
+    ):
+        raise ConfigurationError("hybrid_summarize_num_ctx must be between 512 and 8192")
     raw_identifiers = merged["ast_anonymize_identifiers"]
     if not isinstance(raw_identifiers, dict) or len(raw_identifiers) > 512:
         raise ConfigurationError(
@@ -735,6 +742,7 @@ def load_settings(config_path: str | os.PathLike[str] | None = None) -> Settings
         hybrid_summarize_model=merged["hybrid_summarize_model"].strip(),
         hybrid_summarize_min_chars=merged["hybrid_summarize_min_chars"],
         hybrid_summarize_fail_closed=merged["hybrid_summarize_fail_closed"],
+        hybrid_summarize_num_ctx=merged["hybrid_summarize_num_ctx"],
         credentialed_tools_enabled=tool_enabled,
         credentialed_tools=tuple(credentialed_tools),
     )

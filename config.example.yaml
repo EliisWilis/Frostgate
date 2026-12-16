@@ -56,6 +56,10 @@ hybrid_summarize_enabled: false
 hybrid_summarize_model: llama3.2
 hybrid_summarize_min_chars: 4000
 hybrid_summarize_fail_closed: true
+# Context window sent to Ollama (512-8192). Lower it to save RAM.
+# 2048 with a quantized small model (e.g. llama3.2:1b ~1 GB or
+# qwen2.5:1.5b ~1.5 GB) stays around a 1-2 GB budget.
+hybrid_summarize_num_ctx: 2048
 native_anthropic_enabled: false
 native_gemini_enabled: false
 mcp_enabled: false

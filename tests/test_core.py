@@ -800,6 +800,7 @@ def test_hybrid_summarize_config_loads_and_validates(tmp_path: Path):
             "hybrid_summarize_model": "llama3.1",
             "hybrid_summarize_min_chars": 8000,
             "hybrid_summarize_fail_closed": False,
+            "hybrid_summarize_num_ctx": 1024,
         }
     )
     config_path = tmp_path / "config.yaml"
@@ -809,7 +810,14 @@ def test_hybrid_summarize_config_loads_and_validates(tmp_path: Path):
     assert settings.hybrid_summarize_model == "llama3.1"
     assert settings.hybrid_summarize_min_chars == 8000
     assert settings.hybrid_summarize_fail_closed is False
+    assert settings.hybrid_summarize_num_ctx == 1024
 
+    config["hybrid_summarize_num_ctx"] = 128
+    config_path.write_text(yaml.safe_dump(config), encoding="utf-8")
+    with pytest.raises(ConfigurationError, match="hybrid_summarize_num_ctx"):
+        load_settings(config_path)
+
+    config["hybrid_summarize_num_ctx"] = 2048
     config["hybrid_summarize_min_chars"] = 100
     config_path.write_text(yaml.safe_dump(config), encoding="utf-8")
     with pytest.raises(ConfigurationError, match="hybrid_summarize_min_chars"):
