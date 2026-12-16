@@ -1,6 +1,8 @@
 # Coding-agent installation and integration guide
 
-This guide covers 13 commonly requested coding-agent clients. It explains how to install or open each client, how to point a compatible client at Frostgate, where each credential belongs, and which integrations remain conditional. The official client documentation was reviewed for configuration paths. Each client's protocol route has been verified end-to-end, and OpenCode, Aider, Claude Code, Gemini CLI, and Codex CLI were also run as real client binaries; OpenCode, Claude Code, Gemini CLI, and Codex CLI completed a file-read tool call. Aider has no tool-calling. Gemini CLI needs `bare_sensitive_name_block: false` because its own system prompt names ``.env``. Codex CLI needs `bare_sensitive_name_block: false` and `foreign_absolute_path_block: false` because its own instructions contain `/root` as an agent path and a `C:\...` path example. A documented custom endpoint is still not a compatibility certification for the other clients.
+This guide covers 13 commonly requested coding-agent clients. It explains how to install or open each client, how to point a compatible client at Frostgate, where each credential belongs, and which integrations remain conditional. The official client documentation was reviewed for configuration paths. Each client's protocol route has contract tests; only the clients listed below have been run as real binaries, and each section states what was and was not validated.
+
+Verification run on 16 December 2026 (Frostgate commit `da37b7c`, provider replaced by a local OpenAI-compatible upstream that logged every request): Aider 0.86.2 completed a chat round trip through Frostgate. Claude Code 2.1.348 reached Frostgate but was blocked with `path_outside_project_root` until `project_root` was widened to `/`. Gemini CLI 0.74.0 was blocked with `sensitive_path_reference`. Codex CLI 0.178.0 no longer supports `wire_api = "chat"` and received `501` on `/v1/responses`. OpenCode was not re-verified. The remaining clients were not run. The test upstream returned text only, so tool-call loops were not exercised. A documented custom endpoint is still not a compatibility certification.
 
 Frostgate is a local gateway at `http://127.0.0.1:8080/v1`. It accepts OpenAI Chat Completions for its supported providers. It has a native `/v1/responses` route only for the built-in OpenAI provider and for a custom provider with an explicitly registered native `responses_url`. It does not translate one protocol into the other. The service binds to loopback only, and Chat/Responses event streams are buffered before replay.
 
@@ -72,7 +74,7 @@ Before relying on tool calls or streaming, check that the client sends the expec
 
 ### Codex CLI and Codex in the ChatGPT desktop app
 
-Install Codex CLI using the [official Codex CLI instructions][1]. Codex in the ChatGPT desktop app is configured through the shared Codex user configuration; follow the official [gateway setup guide][2]. Codex custom providers require the native Responses API. Chat Completions-only providers are not sufficient.[3] [4]
+Install Codex CLI using the [official Codex CLI instructions][1]. Codex in the ChatGPT desktop app is configured through the shared Codex user configuration; follow the official [gateway setup guide][2]. Codex custom providers require the native Responses API. Chat Completions-only providers are not sufficient.[3] [4] Codex CLI 0.178.0 removed the `wire_api = "chat"` option; older configurations that set it now fail at startup with `wire_api = "chat" is no longer supported`. Tested on 16 December 2026: `wire_api = "responses"` against Frostgate returned `501` because the selected provider had no configured native Responses route. A working setup needs an OpenAI-selected upstream or a trusted HTTPS custom provider with an explicitly registered `responses_url`.
 
 A Codex CLI configuration can point to Frostgate like this:
 
@@ -167,13 +169,17 @@ Set `FROSTGATE_TOKEN` in OpenClaw's state-directory `.env` or the Gateway proces
 
 Install Claude Code using Anthropic's [official setup guide][20]. Frostgate now exposes a native-shaped `/v1/messages` adapter. It translates the supported Anthropic text, system, tool-use, and tool-result fields into the selected provider's Chat Completions route, then applies the normal redaction, optional local scanner, egress inspection, audit, and buffered SSE replay before returning an Anthropic-shaped response.[21] [22]
 
-Set Claude Code's gateway base URL to the Frostgate origin and use the local Frostgate token according to Claude Code's gateway configuration. The adapter is implemented and contract-tested, but no live Claude Code binary or upstream-account test has been run. Advanced Anthropic features outside the mapped subset remain unverified. `ANTHROPIC_AUTH_TOKEN` must contain the local Frostgate token when Claude Code sends it to the local gateway; never put the upstream provider key in Claude Code.[21] [22]
+Set Claude Code's gateway base URL to the Frostgate origin and use the local Frostgate token according to Claude Code's gateway configuration. `ANTHROPIC_AUTH_TOKEN` must contain the local Frostgate token when Claude Code sends it to the local gateway; never put the upstream provider key in Claude Code. Advanced Anthropic features outside the mapped subset remain unverified.
+
+Tested on 16 December 2026 with Claude Code 2.1.348: the binary reached Frostgate, but the request was blocked with `path_outside_project_root` because Claude Code's own system prompt names paths above the project. Setting `project_root: /` allowed the reply to render, which effectively disables the blast-radius containment check; treat that as a debugging step, not a supported default.
 
 ### Gemini CLI
 
 Install Gemini CLI using Google's [official install instructions][23]. Frostgate now exposes a native-shaped `POST /v1beta/models/{model}:generateContent` adapter, including buffered SSE replay for stream requests. It translates the mapped Gemini content, system instruction, and generation configuration fields into the selected provider's Chat Completions route and keeps the standard security pipeline.[24] [25] [26]
 
-Configure Gemini CLI's base URL and use the Frostgate local token only if the installed CLI's authentication mode sends that token as a bearer credential to the configured base URL. The adapter is contract-tested, but no live Gemini CLI binary or upstream-account test has been run. Do not substitute the Frostgate local token for a provider key when Gemini CLI is configured to call Google's own service rather than the local gateway.[24] [25] [26]
+Configure Gemini CLI's base URL and use the Frostgate local token only if the installed CLI's authentication mode sends that token as a bearer credential to the configured base URL. Do not substitute the Frostgate local token for a provider key when Gemini CLI is configured to call Google's own service rather than the local gateway.
+
+Tested on 16 December 2026 with Gemini CLI 0.74.0: the binary reached Frostgate but the request was blocked with `403 sensitive_path_reference`, because its own system prompt names `.env` and `.git`. Setting `bare_sensitive_name_block: false` and `foreign_absolute_path_block: false` was not sufficient. No working configuration has been verified for this client yet.
 
 ### Kilo Code
 
@@ -219,7 +225,7 @@ export OPENAI_API_KEY="$(cat "$HOME/.frostgate/local-token")"
 aider --model openai/REPLACE_WITH_MODEL_ID
 ```
 
-Aider also supports `.env` files. Prefer a private home-level file or another ignored location rather than the repository root.[48] The docs do not settle the exact route or Bearer-header behavior for every model/provider adapter, so Chat Completions, streaming, and tool calls remain **conditional until verified**. Model metadata may need explicit configuration.[49]
+Aider also supports `.env` files. Prefer a private home-level file or another ignored location rather than the repository root.[48] A chat round trip was verified on 16 December 2026 with Aider 0.86.2 against a local OpenAI-compatible upstream: the request reached Frostgate, was forwarded, and the reply was rendered. Streaming and tool-call behavior were not exercised by that test, and the docs do not settle the exact route or Bearer-header behavior for every model/provider adapter, so those remain conditional. Model metadata may need explicit configuration.[49]
 
 ### Goose
 
