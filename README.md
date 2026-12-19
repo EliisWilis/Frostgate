@@ -6,6 +6,9 @@
     <img src="https://img.shields.io/badge/Python-3.12%2B-3776AB?logo=python&logoColor=white" alt="Python 3.12 or newer" />
     <img src="https://img.shields.io/badge/Node.js-20%2B-339933?logo=nodedotjs&logoColor=white" alt="Node.js 20 or newer for the TypeScript CLI" />
     <a href="https://github.com/EliisWilis/Frostgate/actions/workflows/ci.yml"><img src="https://github.com/EliisWilis/Frostgate/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status" /></a>
+    <a href="https://github.com/EliisWilis/Frostgate/actions/workflows/codeql.yml"><img src="https://github.com/EliisWilis/Frostgate/actions/workflows/codeql.yml/badge.svg?branch=main" alt="CodeQL status" /></a>
+    <a href="https://github.com/EliisWilis/Frostgate/actions/workflows/codacy.yml"><img src="https://github.com/EliisWilis/Frostgate/actions/workflows/codacy.yml/badge.svg?branch=main" alt="Codacy Security Scan status" /></a>
+    <a href="https://securityscorecards.dev/viewer/?uri=github.com/EliisWilis/Frostgate"><img src="https://api.securityscorecards.dev/projects/github.com/EliisWilis/Frostgate/badge" alt="OpenSSF Scorecard" /></a>
     <img src="https://img.shields.io/badge/License-Apache%202.0-blue.svg" alt="Apache-2.0 License" />
     <a href="#offline-demo"><img src="https://img.shields.io/badge/Demo-offline%20run-blue" alt="Run the offline demo" /></a>
     <a href="https://github.com/EliisWilis/Frostgate/stargazers"><img src="https://img.shields.io/github/stars/EliisWilis/Frostgate?style=flat&amp;cacheSeconds=300" alt="GitHub stars" /></a>
