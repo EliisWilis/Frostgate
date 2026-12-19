@@ -2,7 +2,7 @@
 
 This guide covers 13 commonly requested coding-agent clients. It explains how to install or open each client, how to point a compatible client at Frostgate, where each credential belongs, and which integrations remain conditional. The official client documentation was reviewed for configuration paths. Each client's protocol route has contract tests; only the clients listed below have been run as real binaries, and each section states what was and was not validated.
 
-Verification runs on 16 and 19 December 2026 (Frostgate commit `c512d2c`, provider replaced by a local OpenAI-compatible upstream that logged every request and, in tool mode, requested a read tool once before answering): Aider 0.86.2 completed a chat round trip. Claude Code 2.1.348, Continue CLI 1.5.47, Goose CLI 1.64.0, OpenClaw CLI 2026.12.15, and OpenCode 2.4.6 completed a chat and a tool-call loop, all with `project_root: /` to stop their own system prompts from tripping `path_outside_project_root`; that widening is a debugging step, not a supported default. Gemini CLI 0.74.0 and Qwen Code 0.30.5 were blocked with `sensitive_path_reference`. Codex CLI 0.178.0 no longer supports `wire_api = "chat"` and received `501` on `/v1/responses`. Cline CLI 3.0.77 reached Frostgate with an `openai-compatible` provider but looped tool calls until the request exceeded Frostgate's 100-message limit. Kilo CLI 7.9.0 did not load the test custom provider config (`Model not found`). Roo Code, Hermes Agent, OpenHands, Zed, and the Goose, Continue, Cline, and Kilo desktop/extension clients were not run with real binaries. A documented custom endpoint is still not a compatibility certification.
+Verification runs on 16 and 19 December 2026 (Frostgate commit `c512d2c`, provider replaced by a local OpenAI-compatible upstream that logged every request and, in tool mode, requested a read tool once before answering): Aider 0.86.2 completed a chat round trip. Claude Code 2.1.348, Continue CLI 1.5.47, Hermes Agent 1.0.6, Goose CLI 1.64.0, OpenClaw CLI 2026.12.15, and OpenCode 2.4.6 completed a chat and a tool-call loop, all with `project_root: /` to stop their own system prompts from tripping `path_outside_project_root`; that widening is a debugging step, not a supported default. Hermes was tested on Python 3.14 without the optional `browser-harness` package, whose Pillow pin conflicts with pip. Gemini CLI 0.74.0 and Qwen Code 0.30.5 were blocked with `sensitive_path_reference`. Codex CLI 0.178.0 no longer supports `wire_api = "chat"` and received `501` on `/v1/responses`. Cline CLI 3.0.77 reached Frostgate with an `openai-compatible` provider but looped tool calls until the request exceeded Frostgate's 100-message limit. Kilo CLI 7.9.0 did not load the test custom provider config (`Model not found`). Roo Code, OpenHands, Zed, and the Goose, Continue, Cline, Kilo, and Hermes desktop/extension clients were not run with real binaries. A documented custom endpoint is still not a compatibility certification.
 
 Frostgate is a local gateway at `http://127.0.0.1:8080/v1`. It accepts OpenAI Chat Completions for its supported providers. It has a native `/v1/responses` route only for the built-in OpenAI provider and for a custom provider with an explicitly registered native `responses_url`. It does not translate one protocol into the other. The service binds to loopback only, and Chat/Responses event streams are buffered before replay.
 
@@ -124,13 +124,19 @@ A user configuration can use the documented custom endpoint fields:
 
 ```yaml
 model:
-  default: <model-id-accepted-by-frostgate>
   provider: custom
-  base_url: http://127.0.0.1:8080/v1
-  key_env: FROSTGATE_TOKEN
+  default: <model-id-accepted-by-frostgate>
+providers:
+  custom:
+    base_url: http://127.0.0.1:8080/v1
+    key_env: FROSTGATE_TOKEN
+    default_model: <model-id-accepted-by-frostgate>
+    models: [<model-id-accepted-by-frostgate>]
 ```
 
-Set the custom endpoint's Base URL to `http://127.0.0.1:8080/v1` and keep `FROSTGATE_TOKEN` in the local Hermes environment source (`~/.hermes/.env`) or the process environment, not in a repository. The selected provider's model list is available at the same base URL's `/models` route. If your installed Hermes version queries that route, it can use the returned IDs; if its model flow asks you to define models explicitly, copy an ID from `frostgate-node models` into the Hermes model configuration. Hermes documents the custom API-key field but does not explicitly establish its exact wire-level Authorization header in every configuration path. Treat Bearer authentication, model discovery, tool calls, and streaming as **conditional until tested** with your installed Hermes version.[10]
+Keep `FROSTGATE_TOKEN` in the local Hermes environment source (`~/.hermes/.env`) or the process environment, not in a repository. The provider entry must be named `custom` when `--provider custom` is used; a differently named entry left Hermes reporting no endpoint credentials.
+
+Tested on 19 December 2026 with Hermes Agent 1.0.6 (Python 3.14, installed without the optional `browser-harness` package because its Pillow pin conflicts with pip) and `project_root: /`: `hermes chat --oneshot -q ... --provider custom -m mock-model --yolo` completed a chat and a `read_file` tool-call loop. `hermes status` reported the model, `custom` provider, and running gateway. The first turn took about 48 seconds for turn-machinery warm-up. Bearer authentication is proven by the completed requests; streaming and other tools were not exercised.[10]
 
 ### OpenCode
 
