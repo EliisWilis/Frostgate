@@ -2,7 +2,7 @@
 
 This guide covers 13 commonly requested coding-agent clients. It explains how to install or open each client, how to point a compatible client at Frostgate, where each credential belongs, and which integrations remain conditional. The official client documentation was reviewed for configuration paths. Each client's protocol route has contract tests; only the clients listed below have been run as real binaries, and each section states what was and was not validated.
 
-Verification runs on 16 and 19 December 2026 (Frostgate commit `c512d2c`, provider replaced by a local OpenAI-compatible upstream that logged every request and, in tool mode, requested a read tool once before answering): Aider 0.86.2 completed a chat round trip. Claude Code 2.1.348, Continue CLI 1.5.47, and OpenCode 2.4.6 completed a chat and a read tool-call loop, all with `project_root: /` to stop their own system prompts from tripping `path_outside_project_root`; that widening is a debugging step, not a supported default. Gemini CLI 0.74.0 and Qwen Code 0.30.5 were blocked with `sensitive_path_reference`. Codex CLI 0.178.0 no longer supports `wire_api = "chat"` and received `501` on `/v1/responses`. Cline CLI 3.0.77 reached Frostgate with an `openai-compatible` provider but looped tool calls until the request exceeded Frostgate's 100-message limit. Kilo CLI 7.9.0 did not load the test custom provider config (`Model not found`). OpenClaw, Roo Code, Goose, Hermes Agent, OpenHands, Zed, and the Continue, Cline, and Kilo extensions were not run with real binaries. A documented custom endpoint is still not a compatibility certification.
+Verification runs on 16 and 19 December 2026 (Frostgate commit `c512d2c`, provider replaced by a local OpenAI-compatible upstream that logged every request and, in tool mode, requested a read tool once before answering): Aider 0.86.2 completed a chat round trip. Claude Code 2.1.348, Continue CLI 1.5.47, Goose CLI 1.64.0, OpenClaw CLI 2026.12.15, and OpenCode 2.4.6 completed a chat and a tool-call loop, all with `project_root: /` to stop their own system prompts from tripping `path_outside_project_root`; that widening is a debugging step, not a supported default. Gemini CLI 0.74.0 and Qwen Code 0.30.5 were blocked with `sensitive_path_reference`. Codex CLI 0.178.0 no longer supports `wire_api = "chat"` and received `501` on `/v1/responses`. Cline CLI 3.0.77 reached Frostgate with an `openai-compatible` provider but looped tool calls until the request exceeded Frostgate's 100-message limit. Kilo CLI 7.9.0 did not load the test custom provider config (`Model not found`). Roo Code, Hermes Agent, OpenHands, Zed, and the Goose, Continue, Cline, and Kilo desktop/extension clients were not run with real binaries. A documented custom endpoint is still not a compatibility certification.
 
 Frostgate is a local gateway at `http://127.0.0.1:8080/v1`. It accepts OpenAI Chat Completions for its supported providers. It has a native `/v1/responses` route only for the built-in OpenAI provider and for a custom provider with an explicitly registered native `responses_url`. It does not translate one protocol into the other. The service binds to loopback only, and Chat/Responses event streams are buffered before replay.
 
@@ -165,7 +165,9 @@ Install using the [official OpenClaw install guide][16]. Its custom-provider doc
 }
 ```
 
-Set `FROSTGATE_TOKEN` in OpenClaw's state-directory `.env` or the Gateway process environment; OpenClaw documents `${VAR}` substitution.[18] This is a documented Chat Completions setup pattern; OpenClaw was not run in this verification (19 December 2026). Tool calls, streaming, model features, and authentication should be checked with the actual OpenClaw version.
+Set `FROSTGATE_TOKEN` in OpenClaw's state-directory `.env` or the Gateway process environment; OpenClaw documents `${VAR}` substitution.[18]
+
+Tested on 19 December 2026 with OpenClaw CLI 2026.12.15 on Node 24.24.0: `openclaw agent exec` with a custom `openai-completions` provider, the local token in `FROSTGATE_TOKEN`, and `project_root: /` completed a chat and a `read` tool-call loop. The CLI required Node ≥24.16 and took several minutes to load bundled plugins in this environment. Tool calls, streaming, model features, and authentication should still be checked with your installed version.
 
 ### Claude Code
 
@@ -233,7 +235,9 @@ Aider also supports `.env` files. Prefer a private home-level file or another ig
 
 Install Goose using the [official platform installation guide][50]. In Goose Desktop, open Settings → Models → Configure providers → Add Custom Provider, choose **OpenAI Compatible**, set the API URL to `http://127.0.0.1:8080/v1/chat/completions`, and configure a model accepted by Frostgate.[51]
 
-Use Goose's local credential storage for the Frostgate token; its docs say custom-provider credentials are stored in the system keychain or in `secrets.yaml` if keyring storage is unavailable.[52] The desktop documentation does not establish the exact Authorization header used by the API Key field, and Goose's streamed tool behavior is model-dependent. This setup is **conditional and untested** with Frostgate.
+Use Goose's local credential storage for the Frostgate token; its docs say custom-provider credentials are stored in the system keychain or in `secrets.yaml` if keyring storage is unavailable.[52]
+
+Tested on 19 December 2026 with Goose CLI 1.64.0: a custom OpenAI provider JSON in `~/.config/goose/custom_providers/` pointing at Frostgate, `GOOSE_DISABLE_KEYRING=1`, the local token in the configured environment variable, and `project_root: /` completed a chat and a `shell` tool-call loop. The Goose desktop app was not run, and streaming/tool behavior should still be checked with your installed version. This setup is **conditional** with Frostgate.
 
 ### Qwen Code
 
