@@ -536,27 +536,27 @@ Status column: **Tested** means the real client was run against Frostgate. **Sam
 
 | Agent | Status | Point it at | Frostgate route | Notes |
 |---|---|---|---|---|
-| OpenCode | Reported tested, not re-verified | `/v1` | Chat Completions | Author-reported chat and `read` tool call, against a direct provider and with LiteLLM between Frostgate and the provider. A 16 December 2026 re-test could not load an equivalent custom provider entry in the installed OpenCode build, so the claim stands unconfirmed. Absolute paths in the agent's system prompt must stay inside `project_root`. |
+| OpenCode | Tested — conditional | `/v1` | Chat Completions | OpenCode 2.4.6 completed a chat and `read` tool-call loop against Frostgate on 19 December 2026 using a separate config, `--standalone`, and `project_root: /`. At the normal project root its own system prompt paths were blocked with `path_outside_project_root`. Widening the root is a debugging step, not a recommended default. |
 | Aider | Tested | `/v1` | Chat Completions | Aider 0.86.2 sent a chat request through Frostgate to a local upstream and rendered the reply (16 December 2026). Use the local token for `OPENAI_API_KEY`; keep `.env` files outside the repository. |
 | Codex CLI / Codex desktop | Documented — not working with CLI 0.178 default | `/v1/responses` plus `/mcp` | Responses | Codex CLI 0.178.0 removed `wire_api = "chat"`; `wire_api = "responses"` returned `501` because the selected provider had no native Responses route. It needs an OpenAI-selected upstream, or a trusted HTTPS custom provider with an explicitly registered `responses_url`. Also needs `bare_sensitive_name_block: false` and `foreign_absolute_path_block: false`, plus `web_search = "disabled"`. |
-| Claude Code | Conditional | `/v1/messages` | Anthropic adapter | Claude Code 2.1.348 reached Frostgate on 16 December 2026 but was blocked with `path_outside_project_root`, because its own system prompt names paths outside the project. With `project_root: /` the reply rendered, but that widens the blast-radius guard and is not a recommended default. Accepts `Authorization` or `x-api-key`; a `system`-role message inside `messages` is handled. |
+| Claude Code | Tested — conditional | `/v1/messages` | Anthropic adapter | Claude Code 2.1.348 completed chat and a `Read` tool-call loop with `project_root: /` on 19 December 2026. At the normal project root its own system prompt was blocked with `path_outside_project_root`. Widening the root is a debugging step, not a recommended default. Accepts `Authorization` or `x-api-key`; a `system`-role message inside `messages` is handled. |
 | Gemini CLI | Documented — blocked in testing | `generateContent` | Gemini adapter | Gemini CLI 0.74.0 returned `403 sensitive_path_reference` even with `bare_sensitive_name_block: false` and `foreign_absolute_path_block: false`, because its own system prompt names `.env` and `.git`. No verified configuration yet. Accepts `Authorization` or `x-goog-api-key`. |
-| Cline | Supported — same path | `/v1` | Chat Completions | Store the token in user-level settings or an environment-backed secret. |
-| Roo Code | Supported — same path | `/v1` | Chat Completions | Set the provider to an OpenAI-compatible custom URL. |
-| Kilo Code | Supported — same path | `/v1` | Chat Completions | Use the OpenAI-compatible provider with a custom base URL. |
-| Continue | Supported — same path | `/v1` | Chat Completions | Set `useResponsesApi: false` unless a native Responses provider is configured. |
-| Goose | Supported — same path | `/v1` | Chat Completions | Use its local credential store; the token is the local Frostgate token. |
-| Qwen Code | Supported — same path | `/v1` | Chat Completions | Keep the token in its user-level environment configuration. |
-| OpenClaw | Supported — same path | `/v1` | Chat Completions | Keep the token in its environment or secret file, not in a shared project config. |
-| Hermes Agent | Supported — same path | `/v1` | Chat Completions | Configure the custom base URL and local token per the agent guide. |
-| OpenHands | Supported — same path | `/v1` | Chat Completions | Use the LiteLLM/custom provider fields for base URL and key. |
-| Zed (agent panel) | Supported — same path | `/v1` | Chat Completions | Use an OpenAI-compatible provider entry with the local token. |
+| Cline | Reached gateway — incomplete | `/v1` | Chat Completions | Cline CLI 3.0.77 with the `openai-compatible` provider and `project_root: /` sent repeated tool-call requests, then hit Frostgate's 100-message limit (`messages must contain between 1 and 100 entries`). No clean completion; the VS Code extension was not run. |
+| Roo Code | Documented — not tested | `/v1` | Chat Completions | Set the provider to an OpenAI-compatible custom URL. |
+| Kilo Code | Documented — CLI test failed | `/v1` | Chat Completions | Use the OpenAI-compatible provider with a custom base URL. Kilo CLI 7.9.0 did not load the test custom provider config (`Model not found: frostgate/mock-model`); the extension was not run. |
+| Continue | Tested CLI — extension not run | `/v1` | Chat Completions | Continue CLI 1.5.47 completed chat and a `Read` tool-call loop with `project_root: /` on 19 December 2026. Set `useResponsesApi: false` unless a native Responses provider is configured. |
+| Goose | Documented — not tested | `/v1` | Chat Completions | Use its local credential store; the token is the local Frostgate token. |
+| Qwen Code | Documented — blocked in testing | `/v1` | Chat Completions | Qwen Code 0.30.5 returned `403 sensitive_path_reference`; no verified configuration yet. |
+| OpenClaw | Documented — not tested | `/v1` | Chat Completions | Keep the token in its environment or secret file, not in a shared project config. |
+| Hermes Agent | Documented — not tested | `/v1` | Chat Completions | Configure the custom base URL and local token per the agent guide. |
+| OpenHands | Documented — not tested | `/v1` | Chat Completions | Use the LiteLLM/custom provider fields for base URL and key. |
+| Zed (agent panel) | Documented — not tested | `/v1` | Chat Completions | Use an OpenAI-compatible provider entry with the local token. |
 
 For exact install links, config files, credential locations, protocol details, and per-client caveats, use the [agent installation and compatibility guide](docs/agent-integrations.md).
 
 If a client speaks a protocol Frostgate does not expose, run LiteLLM in front of Frostgate for that client and keep Frostgate as the last hop to the provider. That keeps prompts inside Frostgate's checks while LiteLLM only translates the wire format; do not point LiteLLM back at Frostgate, which would loop.
 
-Five clients are proven end-to-end: OpenCode (chat and a `read` tool call), Aider (chat; it has no tool-calling), Claude Code (chat and a `Read` tool call), Gemini CLI (chat and a `read_file` tool call), and Codex CLI (chat and a shell tool call). The rest of the supported list shares the exact Chat Completions contract that OpenCode already exercised, so re-running those clients tests the client, not Frostgate. Model quality, provider accounts, and tool behavior of each client release remain outside that proof.
+Clients with a clean end-to-end run verified against Frostgate: Aider 0.86.2 (chat only), Claude Code 2.1.348 (chat and a `Read` tool-call loop), Continue CLI 1.5.47 (chat and a `Read` tool-call loop), and OpenCode 2.4.6 (chat and a `read` tool-call loop). Claude Code, Continue CLI, and OpenCode needed `project_root: /`, which weakens blast-radius containment; treat them as conditional. Gemini CLI 0.74.0 and Qwen Code 0.30.5 were blocked with `sensitive_path_reference`, Codex CLI 0.178.0 received `501` on `/v1/responses`, Cline CLI 3.0.77 looped tool calls into Frostgate's 100-message limit, and Kilo CLI 7.9.0 did not load the custom provider config. The remaining clients were not run with real binaries. Model quality, provider accounts, and tool behavior of each client release remain outside that proof.
 
 ## Troubleshooting
 

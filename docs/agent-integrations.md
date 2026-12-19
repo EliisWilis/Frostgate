@@ -2,7 +2,7 @@
 
 This guide covers 13 commonly requested coding-agent clients. It explains how to install or open each client, how to point a compatible client at Frostgate, where each credential belongs, and which integrations remain conditional. The official client documentation was reviewed for configuration paths. Each client's protocol route has contract tests; only the clients listed below have been run as real binaries, and each section states what was and was not validated.
 
-Verification run on 16 December 2026 (Frostgate commit `da37b7c`, provider replaced by a local OpenAI-compatible upstream that logged every request): Aider 0.86.2 completed a chat round trip through Frostgate. Claude Code 2.1.348 reached Frostgate but was blocked with `path_outside_project_root` until `project_root` was widened to `/`. Gemini CLI 0.74.0 was blocked with `sensitive_path_reference`. Codex CLI 0.178.0 no longer supports `wire_api = "chat"` and received `501` on `/v1/responses`. OpenCode was not re-verified. The remaining clients were not run. The test upstream returned text only, so tool-call loops were not exercised. A documented custom endpoint is still not a compatibility certification.
+Verification runs on 16 and 19 December 2026 (Frostgate commit `c512d2c`, provider replaced by a local OpenAI-compatible upstream that logged every request and, in tool mode, requested a read tool once before answering): Aider 0.86.2 completed a chat round trip. Claude Code 2.1.348, Continue CLI 1.5.47, and OpenCode 2.4.6 completed a chat and a read tool-call loop, all with `project_root: /` to stop their own system prompts from tripping `path_outside_project_root`; that widening is a debugging step, not a supported default. Gemini CLI 0.74.0 and Qwen Code 0.30.5 were blocked with `sensitive_path_reference`. Codex CLI 0.178.0 no longer supports `wire_api = "chat"` and received `501` on `/v1/responses`. Cline CLI 3.0.77 reached Frostgate with an `openai-compatible` provider but looped tool calls until the request exceeded Frostgate's 100-message limit. Kilo CLI 7.9.0 did not load the test custom provider config (`Model not found`). OpenClaw, Roo Code, Goose, Hermes Agent, OpenHands, Zed, and the Continue, Cline, and Kilo extensions were not run with real binaries. A documented custom endpoint is still not a compatibility certification.
 
 Frostgate is a local gateway at `http://127.0.0.1:8080/v1`. It accepts OpenAI Chat Completions for its supported providers. It has a native `/v1/responses` route only for the built-in OpenAI provider and for a custom provider with an explicitly registered native `responses_url`. It does not translate one protocol into the other. The service binds to loopback only, and Chat/Responses event streams are buffered before replay.
 
@@ -136,7 +136,9 @@ Set the custom endpoint's Base URL to `http://127.0.0.1:8080/v1` and keep `FROST
 
 Install using the [official OpenCode installation guide][12]. The provider documentation describes a custom OpenAI-compatible provider with a base URL, model entry, and environment-backed credential.[13] Use the official current config schema; for this gateway set the base URL to `http://127.0.0.1:8080/v1`, provide the local token through the OpenCode process environment, and select a model ID that Frostgate's upstream accepts.
 
-OpenCode's documentation does not settle whether every provider adapter can reach an HTTP loopback URL, which path the selected adapter calls in all cases, or whether its credential field always becomes the exact `Authorization: Bearer` header Frostgate expects. Use the ordinary Chat Completions-compatible provider, not the separate Responses adapter, unless you verify the exact protocol. This is **conditional**, and Frostgate was not tested with OpenCode.[13] [14] [15]
+OpenCode's documentation does not settle whether every provider adapter can reach an HTTP loopback URL, which path the selected adapter calls in all cases, or whether its credential field always becomes the exact `Authorization: Bearer` header Frostgate expects. Use the ordinary Chat Completions-compatible provider, not the separate Responses adapter, unless you verify the exact protocol.
+
+Tested on 19 December 2026 with OpenCode 2.4.6: a separate config using the OpenAI-compatible provider, `--standalone` (so it did not attach to a shared background server), and `project_root: /` completed a chat and a `read` tool-call loop. At a normal project root the request was blocked with `path_outside_project_root`; widening the root is a debugging step, not a recommended default.[13] [14] [15]
 
 ### OpenClaw
 
@@ -163,7 +165,7 @@ Install using the [official OpenClaw install guide][16]. Its custom-provider doc
 }
 ```
 
-Set `FROSTGATE_TOKEN` in OpenClaw's state-directory `.env` or the Gateway process environment; OpenClaw documents `${VAR}` substitution.[18] This is a documented Chat Completions setup pattern, not a live Frostgate test. Tool calls, streaming, model features, and authentication should be checked with the actual OpenClaw version.
+Set `FROSTGATE_TOKEN` in OpenClaw's state-directory `.env` or the Gateway process environment; OpenClaw documents `${VAR}` substitution.[18] This is a documented Chat Completions setup pattern; OpenClaw was not run in this verification (19 December 2026). Tool calls, streaming, model features, and authentication should be checked with the actual OpenClaw version.
 
 ### Claude Code
 
@@ -171,7 +173,7 @@ Install Claude Code using Anthropic's [official setup guide][20]. Frostgate now 
 
 Set Claude Code's gateway base URL to the Frostgate origin and use the local Frostgate token according to Claude Code's gateway configuration. `ANTHROPIC_AUTH_TOKEN` must contain the local Frostgate token when Claude Code sends it to the local gateway; never put the upstream provider key in Claude Code. Advanced Anthropic features outside the mapped subset remain unverified.
 
-Tested on 16 December 2026 with Claude Code 2.1.348: the binary reached Frostgate, but the request was blocked with `path_outside_project_root` because Claude Code's own system prompt names paths above the project. Setting `project_root: /` allowed the reply to render, which effectively disables the blast-radius containment check; treat that as a debugging step, not a supported default.
+Tested on 19 December 2026 with Claude Code 2.1.348: at the normal project root the request was blocked with `path_outside_project_root` because Claude Code's own system prompt names paths above the project. Setting `project_root: /` allowed a chat reply and a `Read` tool-call loop to complete, which effectively disables the blast-radius containment check; treat that as a debugging step, not a supported default.
 
 ### Gemini CLI
 
@@ -179,19 +181,19 @@ Install Gemini CLI using Google's [official install instructions][23]. Frostgate
 
 Configure Gemini CLI's base URL and use the Frostgate local token only if the installed CLI's authentication mode sends that token as a bearer credential to the configured base URL. Do not substitute the Frostgate local token for a provider key when Gemini CLI is configured to call Google's own service rather than the local gateway.
 
-Tested on 16 December 2026 with Gemini CLI 0.74.0: the binary reached Frostgate but the request was blocked with `403 sensitive_path_reference`, because its own system prompt names `.env` and `.git`. Setting `bare_sensitive_name_block: false` and `foreign_absolute_path_block: false` was not sufficient. No working configuration has been verified for this client yet.
+Tested on 16 and 19 December 2026 with Gemini CLI 0.74.0: the binary reached Frostgate but the request was blocked with `403 sensitive_path_reference`, because its own system prompt names `.env` and `.git`. Setting `bare_sensitive_name_block: false` and `foreign_absolute_path_block: false` was not sufficient. No working configuration has been verified for this client yet.
 
 ### Kilo Code
 
 Install the Kilo Code extension from the [official installation instructions][27]. In Kilo settings, open Providers, add a custom provider, choose **OpenAI Compatible**, set the base URL to `http://127.0.0.1:8080/v1`, and enter a model ID accepted by Frostgate.[28]
 
-Kilo documents environment references in its trusted global config. Keep the literal local token outside the repository and reference an environment variable such as `FROSTGATE_TOKEN` instead.[29] Kilo's documentation does not conclusively establish the generic custom provider's Bearer-header behavior, streaming support, or loopback reachability. Enable tool-call capability only when the selected upstream model supports it. This connection is **conditional and untested** with Frostgate.[28] [29] [30]
+Kilo documents environment references in its trusted global config. Keep the literal local token outside the repository and reference an environment variable such as `FROSTGATE_TOKEN` instead.[29] Kilo's documentation does not conclusively establish the generic custom provider's Bearer-header behavior, streaming support, or loopback reachability. Enable tool-call capability only when the selected upstream model supports it. This connection is **conditional**. Tested on 19 December 2026: Kilo CLI 7.9.0 did not load the test custom provider entry and answered `Model not found: frostgate/mock-model`; the VS Code extension was not run.[28] [29] [30]
 
 ### Cline for VS Code/IDE
 
 Install Cline from the [official extension instructions][32]. In the Cline panel, open Settings, select **OpenAI Compatible**, set Base URL to `http://127.0.0.1:8080/v1`, enter the local token in its API Key field, and select a model ID accepted by the active Frostgate provider.[31] [34]
 
-Cline documents this custom endpoint configuration, but its guide does not specify the exact outbound request route or Bearer-header behavior for every adapter. Treat the configuration as **documented but not tested with Frostgate**. Keep the token in user-level Cline settings or secret storage, not a shared project file.[33] [34]
+Cline documents this custom endpoint configuration, but its guide does not specify the exact outbound request route or Bearer-header behavior for every adapter. Keep the token in user-level Cline settings or secret storage, not a shared project file.[33] [34] Tested on 19 December 2026 with Cline CLI 3.0.77: configured with the `openai-compatible` provider (plus `CLINE_TRUST_WORKSPACE=1` for the test directory) and `project_root: /`, it reached Frostgate and sent repeated tool-call requests, then ended when the conversation exceeded Frostgate's 100-message limit (`messages must contain between 1 and 100 entries`). No clean completion was verified, and the VS Code extension was not run.
 
 ### Roo Code
 
@@ -213,7 +215,7 @@ models:
     useResponsesApi: false
 ```
 
-Put `FROSTGATE_TOKEN=<local-token>` in Continue's user-level `~/.continue/.env`, not the project repository. Continue documents that `apiKey` is sent as an Authorization Bearer credential and supports secret interpolation.[40] [41] This is the clearest documented local-token path, but Frostgate-specific tool/stream compatibility still has not been tested.
+Put `FROSTGATE_TOKEN=<local-token>` in Continue's user-level `~/.continue/.env`, not the project repository. Continue documents that `apiKey` is sent as an Authorization Bearer credential and supports secret interpolation.[40] [41] Tested on 19 December 2026 with Continue CLI 1.5.47: with an OpenAI-provider config pointing at Frostgate and `project_root: /`, it completed a chat and a `Read` tool-call loop. The VS Code extension was not run.
 
 ### Aider
 
@@ -257,6 +259,8 @@ In the user-level `~/.qwen/settings.json`, configure a provider and model. Keep 
 ```
 
 Set `FROSTGATE_API_KEY` to the local token. Leave `wireApi` unset for Chat Completions. Set `wireApi: "responses"` only if the selected Frostgate provider actually has native Responses configured. Qwen Code does not automatically detect protocol support or fall back between protocols.[55]
+
+Tested on 19 December 2026 with Qwen Code 0.30.5: the request was blocked with `403 sensitive_path_reference` (its system prompt names `.env` and `.git`), matching Gemini CLI. No working configuration has been verified yet.
 
 ## What these statuses mean
 
