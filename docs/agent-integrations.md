@@ -1,6 +1,6 @@
 # Coding-agent installation and integration guide
 
-This guide covers 13 commonly requested coding-agent clients. It explains how to install or open each client, how to point a compatible client at Frostgate, where each credential belongs, and which integrations remain conditional. The official client documentation was reviewed for configuration paths. Each client's protocol route has contract tests; only the clients listed below have been run as real binaries, and each section states what was and was not validated.
+This guide covers 15 commonly requested coding-agent clients. It explains how to install or open each client, how to point a compatible client at Frostgate, where each credential belongs, and which integrations remain conditional. The official client documentation was reviewed for configuration paths. Each client's protocol route has contract tests; only the clients listed below have been run as real binaries, and each section states what was and was not validated.
 
 Verification runs on 16 and 19 December 2026 (Frostgate commit `c512d2c`, provider replaced by a local OpenAI-compatible upstream that logged every request and, in tool mode, requested a read tool once before answering): Aider 0.86.2 completed a chat round trip. Claude Code 2.1.348, Continue CLI 1.5.47, Hermes Agent 1.0.6, Goose CLI 1.64.0, OpenClaw CLI 2026.12.15, and OpenCode 2.4.6 completed a chat and a tool-call loop, all with `project_root: /` to stop their own system prompts from tripping `path_outside_project_root`; that widening is a debugging step, not a supported default. Hermes was tested on Python 3.14 without the optional `browser-harness` package, whose Pillow pin conflicts with pip. Gemini CLI 0.74.0 and Qwen Code 0.30.5 were blocked with `sensitive_path_reference`. Codex CLI 0.178.0 no longer supports `wire_api = "chat"` and received `501` on `/v1/responses`. Cline CLI 3.0.77 reached Frostgate with an `openai-compatible` provider but looped tool calls until the request exceeded Frostgate's 100-message limit. Kilo CLI 7.9.0 did not load the test custom provider config (`Model not found`). Roo Code, OpenHands, Zed, and the Goose, Continue, Cline, Kilo, and Hermes desktop/extension clients were not run with real binaries. A documented custom endpoint is still not a compatibility certification.
 
@@ -272,6 +272,39 @@ Set `FROSTGATE_API_KEY` to the local token. Leave `wireApi` unset for Chat Compl
 
 Tested on 19 December 2026 with Qwen Code 0.30.5: the request was blocked with `403 sensitive_path_reference` (its system prompt names `.env` and `.git`), matching Gemini CLI. No working configuration has been verified yet.
 
+### OpenHands
+
+Install OpenHands Agent Canvas using the [official installation instructions][57]. In Agent Canvas, open **Settings → LLM → Advanced** and enter model `openai/<model-id>`, the base URL `http://127.0.0.1:8080/v1`, and the local Frostgate token as the API key.[58] If Agent Canvas runs in Docker, `127.0.0.1` points at the container; use a backend-reachable host address instead.
+
+This setup is **documented and untested** with Frostgate. Verify the request path, streaming, and tool-call behavior with the installed backend before relying on it.
+
+### Zed
+
+Install Zed using the [official download page][59]. In Zed, open Agent Settings (`agent: open settings`), choose **LLM Providers → Add Provider → OpenAI-compatible**, enter the API URL `http://127.0.0.1:8080/v1` and a model ID accepted by Frostgate, and store the local token in the system keychain. Zed's generated environment variable for provider ID `frostgate` is `FROSTGATE_API_KEY`; do not put the key in `settings.json`.[60]
+
+The equivalent settings-file provider entry is:
+
+```json
+{
+  "language_models": {
+    "openai_compatible": {
+      "frostgate": {
+        "api_url": "http://127.0.0.1:8080/v1",
+        "available_models": [
+          {
+            "name": "<model-id-accepted-by-frostgate>",
+            "display_name": "Frostgate",
+            "max_tokens": 128000
+          }
+        ]
+      }
+    }
+  }
+}
+```
+
+This setup is **documented and untested** with Frostgate. Zed's provider field must send the local token as `Authorization: Bearer`; confirm that and tool-call compatibility with the installed version.
+
 ## What these statuses mean
 
 “Directly documented” means the agent's official documentation describes a compatible endpoint configuration pattern. It does **not** mean the Frostgate integration was tested.
@@ -329,3 +362,7 @@ For all clients, validate the actual API path, `Authorization: Bearer` header, m
 [54]: https://qwenlm.github.io/qwen-code-docs/en/users/configuration/auth/ "Qwen Code authentication"
 [55]: https://qwenlm.github.io/qwen-code-docs/en/users/configuration/model-providers/ "Qwen Code model providers"
 [56]: https://qwenlm.github.io/qwen-code-docs/en/users/configuration/settings/ "Qwen Code settings"
+[57]: https://docs.openhands.dev/openhands/usage/agent-canvas/setup.md "OpenHands Agent Canvas installation"
+[58]: https://docs.openhands.dev/openhands/usage/agent-canvas/model-configuration.md "OpenHands Agent Canvas model configuration"
+[59]: https://zed.dev/download "Zed download"
+[60]: https://zed.dev/docs/ai/use-api-access "Zed API access and OpenAI-compatible endpoints"
