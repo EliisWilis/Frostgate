@@ -136,7 +136,7 @@ providers:
 
 Keep `FROSTGATE_TOKEN` in the local Hermes environment source (`~/.hermes/.env`) or the process environment, not in a repository. The provider entry must be named `custom` when `--provider custom` is used; a differently named entry left Hermes reporting no endpoint credentials.
 
-Tested on 19 December 2026 with Hermes Agent 1.0.6 (Python 3.14, installed without the optional `browser-harness` package because its Pillow pin conflicts with pip) and `project_root: /`: `hermes chat --oneshot -q ... --provider custom -m mock-model --yolo` completed a chat and a `read_file` tool-call loop. `hermes status` reported the model, `custom` provider, and running gateway. The first turn took about 48 seconds for turn-machinery warm-up. Bearer authentication is proven by the completed requests; streaming and other tools were not exercised.[10]
+Tested on 19–20 December 2026 with Hermes Agent 1.0.6 (Python 3.14, installed without the optional `browser-harness` package because its Pillow pin conflicts with pip) and `project_root: /`: `hermes chat --oneshot -q ... --provider custom -m mock-model --yolo` completed a chat and a `read_file` tool-call loop. A tee proxy in front of Frostgate captured `stream: true` on both requests, and Hermes accepted the gateway's SSE reply; Frostgate still forces non-streaming upstream. `hermes status` reported the model, `custom` provider, and running gateway. The first turn took about 45–55 seconds for turn-machinery warm-up. Other tools and `--format stream-json` beyond the text result were not exercised.[10]
 
 ### OpenCode
 
