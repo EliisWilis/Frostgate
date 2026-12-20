@@ -1,0 +1,93 @@
+# Contract-only code reduction
+
+`code_contract_only_enabled` is an opt-in, deterministic ingress transform for
+reducing what a provider sees from fenced code. It is disabled by default.
+
+When enabled, a fenced Markdown code block is rewritten before forwarding:
+
+- **Python blocks** (`python`, `py`, `python3`, `pyi`) are replaced with public
+  declarations only: top-level functions, classes, public methods, dunder
+  methods, and annotated fields.
+- **Everything else** — function and method bodies, default values, decorators,
+  imports, comments, docstrings, unannotated module and class assignments,
+  and private names starting with a single underscore — is removed.
+- **Unsupported or unsafe blocks** — other languages, unlabelled fences,
+  malformed Python, blocks over 1 MiB, and unterminated fences — have their
+  body replaced with `[frostgate: code block omitted]`. They are not forwarded
+  unchanged. A fenced Python block with no public declarations is replaced with
+  `[frostgate: no public declarations]`. An unterminated fence treats the rest
+  of the string as block content and replaces it with the omission marker.
+
+The output is a readable, non-runnable contract summary. It is not rewritten
+back on the response, and generated code in the provider response is not hidden
+from the caller.
+
+## Example
+
+Input:
+
+````markdown
+```python
+API_TOKEN = "synthetic-secret-value"
+
+def calculate_price(items: list[int], coupon: str = "SAVE50") -> int:
+    """Private pricing rule."""
+    total = sum(items) * 42
+    return total
+```
+````
+
+Forwarded block:
+
+```python
+def calculate_price(items: list[int], coupon: str=...) -> int:
+    ...
+```
+
+## Enable
+
+Add to the private local configuration:
+
+```yaml
+code_contract_only_enabled: true
+```
+
+Or change the setting and restart Frostgate:
+
+```sh
+frostgate config set code_contract_only_enabled true
+```
+
+The enabled state is reported in `GET /v1/frostgate/capabilities` under
+`security.code_contract_only` and in `frostgate doctor` as
+`code_contract_only=true`.
+
+## Coverage
+
+The transform runs on supported ingress paths for Chat Completions, Responses,
+native Anthropic Messages, native Gemini GenerateContent, and translated
+adapters before any provider call. The opt-in agent loop is covered
+indirectly because each model call goes through the translated adapter path.
+The transform runs after local secret/PII redaction. The metadata-only audit
+counts rewritten blocks as `code_blocks_contracted` on the corresponding
+request, response, Anthropic, Gemini, or adapter audit event (including the
+adapter's `chat_request` event during an agent run).
+
+## Limits
+
+- Only fenced Markdown code blocks are recognized. Prose, inline code, and
+  unfenced file contents are not detected or rewritten.
+- Only Python is parsed. JavaScript, TypeScript, Go, and other languages are
+  omitted rather than approximated.
+- Public names, annotations, class bases, and module-level annotated fields are
+  retained. They can still reveal domain structure, and string literals inside
+  annotations are not removed.
+- The output is not executable and may not preserve behavior. Do not treat it
+  as a refactoring or a proof that two programs are equivalent.
+- Code that is JSON-escaped inside tool-call arguments, base64-encoded, or
+  otherwise transformed before reaching the proxy may not match a fenced block
+  and will not be reduced.
+- This is data minimization, not encryption or a confidentiality guarantee. Any
+  remaining text, plus the provider's response, is still subject to the
+  provider's retention policy. Use a local model when the full logic must never
+  leave the machine.

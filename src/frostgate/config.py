@@ -123,6 +123,7 @@ class Settings:
     hybrid_summarize_num_ctx: int = 2048
     ast_anonymize_enabled: bool = False
     ast_anonymize_identifiers: tuple[tuple[str, str], ...] = ()
+    code_contract_only_enabled: bool = False
     credentialed_tools_enabled: bool = False
     credentialed_tools: tuple[CredentialedToolConfig, ...] = ()
 
@@ -169,6 +170,7 @@ def default_config(home: Path | None = None) -> dict[str, Any]:
         "hybrid_summarize_num_ctx": 2048,
         "ast_anonymize_enabled": False,
         "ast_anonymize_identifiers": {},
+        "code_contract_only_enabled": False,
         "custom_providers": [],
         "audit_path": str(base / ".frostgate" / "audit.jsonl"),
         "token_path": str(base / ".frostgate" / "local-token"),
@@ -572,6 +574,7 @@ def load_settings(config_path: str | os.PathLike[str] | None = None) -> Settings
         "traffic_jitter_enabled",
         "honey_token_enabled",
         "ast_anonymize_enabled",
+        "code_contract_only_enabled",
         "hybrid_summarize_enabled",
         "hybrid_summarize_fail_closed",
     ):
@@ -738,6 +741,7 @@ def load_settings(config_path: str | os.PathLike[str] | None = None) -> Settings
         honey_token_key_path=Path(os.path.abspath(Path(honey_token_key_raw).expanduser())),
         ast_anonymize_enabled=merged["ast_anonymize_enabled"],
         ast_anonymize_identifiers=tuple(identifiers),
+        code_contract_only_enabled=merged["code_contract_only_enabled"],
         hybrid_summarize_enabled=merged["hybrid_summarize_enabled"],
         hybrid_summarize_model=merged["hybrid_summarize_model"].strip(),
         hybrid_summarize_min_chars=merged["hybrid_summarize_min_chars"],

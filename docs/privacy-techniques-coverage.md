@@ -1,6 +1,6 @@
 # Tinjauan cakupan 15 teknik privasi Frostgate
 
-Tinjauan ini memetakan seluruh 15 teknik dari daftar yang diunggah ke kode Frostgate, bukan menyatakan semuanya sudah tersedia. Perubahan sebelumnya menambahkan deteksi kandidat NIK/nomor ponsel Indonesia secara opt-in dan kebijakan fail-closed untuk summarizer lokal. Perubahan terbaru menambahkan generator fixture lokal berbasis skema sederhana, utilitas k-anonymity terbatas untuk tabel JSONL terstruktur, serta opsi distinct l-diversity terbatas pada tabel tersebut; hasil validasi terbaru dirangkum di bagian akhir.
+Tinjauan ini memetakan seluruh 15 teknik dari daftar yang diunggah ke kode Frostgate, bukan menyatakan semuanya sudah tersedia. Perubahan terbaru menambahkan kontrol opt-in `code_contract_only_enabled` untuk mereduksi blok kode Python berpagar menjadi kontrak publik dan mengganti blok yang tidak didukung dengan penanda omission. Sebelumnya ditambahkan deteksi kandidat NIK/nomor ponsel Indonesia secara opt-in, kebijakan fail-closed untuk summarizer lokal, generator fixture lokal berbasis skema sederhana, serta utilitas k-anonymity terbatas untuk tabel JSONL terstruktur dengan opsi distinct l-diversity terbatas. Hasil validasi terbaru dirangkum di bagian akhir.
 
 ## Pembersihan dan penyamaran data
 
@@ -40,9 +40,11 @@ Pemindaian heuristik dapat melewatkan format yang belum dikenal dan menghasilkan
 
 Demo offline menggunakan secret sintetis dan tidak menghubungi provider. Pada lingkungan pemeriksaan ini parser Tree-sitter opsional tidak tersedia, sehingga langkah penggantian AST dilewati. Fitur tidak boleh dipasarkan sebagai transformasi 100% syntax- atau behavior-preserving.
 
+Kontrol terpisah `code_contract_only_enabled` (opt-in) tidak melakukan penggantian nama: ia mereduksi blok kode Python berpagar menjadi tanda tangan publik, menghapus body, default, komentar, docstring, import, decorator, dan nama privat, lalu mengganti blok non-Python/malformed/terlalu besar/tidak ditutup dengan penanda omission. Blok Python berpagar tanpa deklarasi publik mendapat penanda `[frostgate: no public declarations]`; fence yang tidak ditutup memperlakukan sisa teks sebagai isi blok dan menggantinya. Kontrol ini hanya mengenali blok berpagar; prosa, inline code, file tanpa fence, dan payload ter-encode tidak diubah. Tanda tangan dan anotasi publik tetap dapat membocorkan struktur domain. Lihat [contract-only code reduction](code-contract-only.md).
+
 ### 7. Program slicing dan isolasi konteks
 
-**Status: belum diterapkan.** Tidak ada analisis dependensi semantik yang memilih irisan fungsi minimum atau menyusun mock data secara otomatis. Tool baca/cari repository yang sudah ada bukan program slicing. Memotong fungsi tanpa mempertimbangkan global state, import, tipe, closure, konfigurasi, dan efek samping dapat menghasilkan konteks yang salah. Teknik ini menunggu antarmuka file/fungsi bertipe dan pengujian terhadap dependensi aktual.
+**Status: belum diterapkan sebagai program slicing.** Tidak ada analisis dependensi semantik yang memilih irisan fungsi minimum atau menyusun mock data secara otomatis. Tool baca/cari repository yang sudah ada bukan program slicing. Memotong fungsi tanpa mempertimbangkan global state, import, tipe, closure, konfigurasi, dan efek samping dapat menghasilkan konteks yang salah. Teknik ini menunggu antarmuka file/fungsi bertipe dan pengujian terhadap dependensi aktual. Reduksi kontrak Python berpagar (`code_contract_only_enabled`) adalah data minimization deterministik, bukan program slicing dan bukan jaminan bahwa logika internal tidak dapat disimpulkan dari tanda tangan publik.
 
 ## Kriptografi dan data sintetis
 
@@ -94,7 +96,7 @@ Yang ditunda bukan dianggap selesai: NER produksi, penerapan k-anonymity pada pr
 
 ## Validasi
 
-`PYTHONPATH=src pytest -q` lulus dengan **386 tes**. `ruff check src tests`, `ruff format --check src tests`, `mypy src`, `python -m compileall -q src tests`, dan `git diff --check` juga lulus. Demo `frostgate k-anonymize` memakai fixture sintetis lokal (`k=3`, `l=2`, 6 input, 3 dirilis, 3 disuppress) dan memastikan ID langsung tidak ada di JSONL hasil; output stdout dapat diparse sebagai tiga baris JSON, sementara ringkasan tidak memuat nilai sensitif. Tes meliputi generalisasi, penghapusan ID, suppression kelas penuh, penggabungan untuk memenuhi ambang distinct, tipe scalar yang berbeda, k lebih besar dari jumlah record, NaN/Infinity, nested/non-scalar dan JSON duplikat, batas ukuran masukan, serta pascakondisi k/l-diversity. Tidak ada tes atau demo yang mengirim prompt/secret ke provider hidup maupun scanner eksternal.
+`.venv/bin/python -m pytest -q` lulus dengan **523 tes**. `ruff check src tests`, `ruff format --check src tests`, `mypy src`, `python -m compileall -q src tests`, dan `git diff --check` juga lulus. Tes baru mencakup reduksi kontrak Python berpagar, omission blok non-Python/malformed/oversized/unterminated, validasi konfigurasi, capabilities, audit count, serta wiring pada Chat, Responses, native Anthropic, native Gemini, adapter terjemahan, dan agent dengan provider tiruan. Demo `frostgate k-anonymize` memakai fixture sintetis lokal (`k=3`, `l=2`, 6 input, 3 dirilis, 3 disuppress) dan memastikan ID langsung tidak ada di JSONL hasil; output stdout dapat diparse sebagai tiga baris JSON, sementara ringkasan tidak memuat nilai sensitif. Tes meliputi generalisasi, penghapusan ID, suppression kelas penuh, penggabungan untuk memenuhi ambang distinct, tipe scalar yang berbeda, k lebih besar dari jumlah record, NaN/Infinity, nested/non-scalar dan JSON duplikat, batas ukuran masukan, serta pascakondisi k/l-diversity. Tidak ada tes atau demo yang mengirim prompt/secret ke provider hidup maupun scanner eksternal.
 
 ## Referensi
 

@@ -35,6 +35,7 @@ from frostgate.egress.reconstructor import reconstruct
 from frostgate.egress.slopsquat_guard import check_packages, extract_packages
 from frostgate.ingress.ast_anonymizer import anonymize_code_blocks
 from frostgate.ingress.blast_radius import inspect_messages
+from frostgate.ingress.code_contract import contract_only_code_blocks
 from frostgate.ingress.honey_token import generate_canary, inject_canary, remove_canary
 from frostgate.ingress.injection_guard import sanitize_injection
 from frostgate.ingress.secret_redactor import SessionVault, redact_text
@@ -299,6 +300,21 @@ def _anonymizer_maps(
             forward[original] = replacement
             reverse[replacement] = original
     return forward, reverse
+
+
+def _apply_code_contract(settings: Settings, payload: Any) -> tuple[Any, int]:
+    """Reduce fenced code to public Python contracts when opted in."""
+    if not settings.code_contract_only_enabled:
+        return payload, 0
+    count = 0
+
+    def contract(value: str) -> str:
+        nonlocal count
+        cleaned, blocks = contract_only_code_blocks(value, enabled=True)
+        count += blocks
+        return cleaned
+
+    return _transform_strings(payload, contract), count
 
 
 def _replace_assistant_strings(response_body: dict[str, Any], transform: Any) -> dict[str, Any]:
@@ -1017,6 +1033,12 @@ def create_app(
                         "enabled": settings.ast_anonymize_enabled,
                         "fenced_code_only": True,
                     },
+                    "code_contract_only": {
+                        "enabled": settings.code_contract_only_enabled,
+                        "languages": ["python"],
+                        "fenced_code_only": True,
+                        "unsupported_blocks": "omit",
+                    },
                     "agentic": {
                         "enabled": settings.agentic_enabled,
                         "mode": "read_only",
@@ -1349,6 +1371,7 @@ def create_app(
                     return cleaned
 
                 clean_payload = _transform_strings(clean_payload, anonymize)
+            clean_payload, contracted_count = _apply_code_contract(settings, clean_payload)
             summarized_count = await maybe_summarize_last_user(clean_payload)
             canary = await maybe_canary()
             canary_removed = 0
@@ -1491,6 +1514,7 @@ def create_app(
                         "secrets_restored": restore_count,
                         "identifiers_anonymized": anonymized_count,
                         "identifiers_restored": identifiers_restored,
+                        "code_blocks_contracted": contracted_count,
                         "injection_removed": injection_removed,
                         "encoded_secret_findings": encoded_secret_count,
                         "canaries_removed": canary_removed,
@@ -1653,6 +1677,7 @@ def create_app(
                     return cleaned
 
                 clean_payload = _transform_strings(clean_payload, anonymize)
+            clean_payload, contracted_count = _apply_code_contract(settings, clean_payload)
             summarized_count = await maybe_summarize_last_user(clean_payload)
             canary = await maybe_canary()
             canary_removed = 0
@@ -1729,6 +1754,7 @@ def create_app(
                     "secrets_restored": secrets_restored,
                     "identifiers_anonymized": anonymized_count,
                     "identifiers_restored": identifiers_restored,
+                    "code_blocks_contracted": contracted_count,
                     "canaries_removed": canary_removed,
                     "messages_summarized": summarized_count,
                     "input_chars": sum(len(text) for text in _all_strings(payload)),
@@ -1742,8 +1768,8 @@ def create_app(
 
     def _secure_native_ingress(
         payload: Any,
-    ) -> tuple[dict[str, Any], SessionVault, int, int]:
-        """Apply path policy, injection stripping, redaction, and scanners to native bodies."""
+    ) -> tuple[dict[str, Any], SessionVault, int, int, int]:
+        """Apply path policy, injection stripping, redaction, scanners, and contract reduction."""
         if not isinstance(payload, dict):
             raise ValueError("JSON request body must be an object")
         sanitized, injection_removed = _sanitize_ingress(settings, payload)
@@ -1777,10 +1803,11 @@ def create_app(
 
         try:
             cleaned_payload = _transform_strings(copy.deepcopy(sanitized), redact_and_scan)
+            cleaned_payload, contracted_count = _apply_code_contract(settings, cleaned_payload)
         except Exception:
             vault.clear()
             raise
-        return cleaned_payload, vault, redacted_count, injection_removed
+        return cleaned_payload, vault, redacted_count, injection_removed, contracted_count
 
     def _secure_native_output(
         value: dict[str, Any] | bytes,
@@ -1884,8 +1911,8 @@ def create_app(
             missing = missing_credential("anthropic")
             if missing is not None:
                 return missing
-            clean_payload, vault, _redacted_count, _injection_removed = _secure_native_ingress(
-                payload
+            clean_payload, vault, _redacted_count, _injection_removed, contracted_count = (
+                _secure_native_ingress(payload)
             )
             summarized_count = await maybe_summarize_protocol_input(clean_payload, "anthropic")
             prompt = "\n".join(_all_strings(clean_payload))
@@ -1933,6 +1960,7 @@ def create_app(
                     provider="anthropic",
                     counts={
                         "secrets_redacted": _redacted_count,
+                        "code_blocks_contracted": contracted_count,
                         "messages_summarized": summarized_count,
                     },
                     latency_ms=int((time.monotonic() - started) * 1000),
@@ -1972,6 +2000,7 @@ def create_app(
                 provider="anthropic",
                 counts={
                     "secrets_redacted": _redacted_count,
+                    "code_blocks_contracted": contracted_count,
                     "messages_summarized": summarized_count,
                 },
                 latency_ms=int((time.monotonic() - started) * 1000),
@@ -2033,8 +2062,8 @@ def create_app(
             missing = missing_credential("google")
             if missing is not None:
                 return missing
-            clean_payload, vault, redacted_count, _injection_removed = _secure_native_ingress(
-                payload
+            clean_payload, vault, redacted_count, _injection_removed, contracted_count = (
+                _secure_native_ingress(payload)
             )
             summarized_count = await maybe_summarize_protocol_input(clean_payload, "gemini")
             prompt = "\n".join(_all_strings(clean_payload))
@@ -2081,6 +2110,7 @@ def create_app(
                     provider="google",
                     counts={
                         "secrets_redacted": redacted_count,
+                        "code_blocks_contracted": contracted_count,
                         "messages_summarized": summarized_count,
                     },
                     latency_ms=int((time.monotonic() - started) * 1000),
@@ -2112,6 +2142,7 @@ def create_app(
                 provider="google",
                 counts={
                     "secrets_redacted": redacted_count,
+                    "code_blocks_contracted": contracted_count,
                     "messages_summarized": summarized_count,
                 },
                 latency_ms=int((time.monotonic() - started) * 1000),
@@ -2188,6 +2219,7 @@ def create_app(
                 return value
 
             clean_payload = _transform_strings(copy.deepcopy(payload), redact)
+            clean_payload, contracted_count = _apply_code_contract(settings, clean_payload)
             summarized_count = await maybe_summarize_protocol_input(clean_payload, "responses")
             key = resolve_provider_key(settings)
             if not key:
@@ -2332,6 +2364,7 @@ def create_app(
                     counts={
                         "secrets_redacted": redacted_count,
                         "secrets_restored": restore_count,
+                        "code_blocks_contracted": contracted_count,
                         "injection_removed": injection_removed,
                         "encoded_secret_findings": encoded_secret_count,
                         "messages_summarized": summarized_count,

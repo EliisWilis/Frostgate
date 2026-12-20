@@ -47,6 +47,11 @@ ast_anonymize_enabled: false
 ast_anonymize_identifiers:
   # identifier_name: replacement_name
   # e.g. "my_api_client": "client_a"
+# Opt-in reduction of fenced code to public Python signatures before forwarding.
+# Bodies, defaults, comments, docstrings, imports, decorators, and private names
+# are removed. Unsupported, malformed, oversized, or unterminated fences are
+# replaced with an omission marker. Prose and unfenced code are not detected.
+code_contract_only_enabled: false
 # Optional local loopback prompt summarization (Ollama at 127.0.0.1:11434).
 # Only the last string user message at or above min_chars is considered.
 # Disabled or short prompts are unchanged. Eligible failures block by default;

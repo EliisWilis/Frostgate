@@ -733,6 +733,22 @@ def test_traffic_jitter_config_is_validated(tmp_path: Path, update):
         load_settings(config_path)
 
 
+def test_code_contract_config_loads_and_validates(tmp_path: Path):
+    import yaml
+
+    config = default_config(tmp_path)
+    config["project_root"] = str(tmp_path)
+    config["code_contract_only_enabled"] = True
+    config_path = tmp_path / "config.yaml"
+    config_path.write_text(yaml.safe_dump(config), encoding="utf-8")
+    assert load_settings(config_path).code_contract_only_enabled is True
+
+    config["code_contract_only_enabled"] = "yes"
+    config_path.write_text(yaml.safe_dump(config), encoding="utf-8")
+    with pytest.raises(ConfigurationError, match="code_contract_only_enabled"):
+        load_settings(config_path)
+
+
 def test_ast_anonymize_config_loads_and_validates(tmp_path: Path):
     import yaml
 

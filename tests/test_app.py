@@ -142,6 +142,19 @@ async def test_capabilities_report_encoded_secret_guard_state(settings, enabled)
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("enabled", [False, True])
+async def test_capabilities_report_code_contract_state(settings, enabled):
+    settings = replace(settings, code_contract_only_enabled=enabled)
+    app = create_app(settings, http_client=FakeProvider())
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        response = await client.get("/v1/frostgate/capabilities")
+
+    assert response.status_code == 200
+    assert response.json()["security"]["code_contract_only"]["enabled"] is enabled
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("endpoint", ["chat", "responses", "models"])
 async def test_local_auth_rejects_protected_routes_before_provider(settings, endpoint):
     token = "local-test-token-with-more-than-32-characters"

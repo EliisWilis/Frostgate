@@ -375,6 +375,7 @@ def doctor_command(
     report.append("traffic_jitter=" + _safe_bool(settings.traffic_jitter_enabled))
     report.append("honey_token=" + _safe_bool(settings.honey_token_enabled))
     report.append("ast_anonymizer=" + _safe_bool(settings.ast_anonymize_enabled))
+    report.append("code_contract_only=" + _safe_bool(settings.code_contract_only_enabled))
     report.append("hybrid_summarizer=" + _safe_bool(settings.hybrid_summarize_enabled))
     report.append("registry_checks=" + _safe_bool(settings.registry_checks))
     report.append("local_scanner=" + _safe_bool(settings.local_scan_enabled))
