@@ -13,7 +13,7 @@
     <a href="https://github.com/EliisWilis/Frostgate/stargazers"><img src="https://img.shields.io/github/stars/EliisWilis/Frostgate?style=flat&amp;cacheSeconds=300" alt="GitHub stars" /></a>
   </p>
   <p>
-    <a href="https://m8ven.ai/mcp/eliiswilis-frostgate-mgg3ka?s=readme"><img src="https://m8ven.ai/badge/mcp/eliiswilis-frostgate-mgg3ka?v=2" alt="M8ven Score" /></a>
+    <a href="https://m8ven.ai/mcp/eliiswilis/blue-ice-project?s=readme"><img src="https://m8ven.ai/badge/mcp/eliiswilis/blue-ice-project" alt="M8ven Score" /></a>
   </p>
 </div>
 
