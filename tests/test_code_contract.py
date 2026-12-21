@@ -79,9 +79,9 @@ After
     assert "_internal" not in transformed
 
 
-def test_non_python_and_unlabelled_fences_are_omitted() -> None:
-    source = """```javascript
-const secret = "do-not-forward";
+def test_unsupported_and_unlabelled_fences_are_omitted() -> None:
+    source = """```ruby
+secret = "do-not-forward"
 ```
 ```text
 plain fenced secret
@@ -121,7 +121,7 @@ def test_python_without_public_declarations_gets_no_contract() -> None:
 
 
 def test_empty_and_unterminated_fences_fail_closed() -> None:
-    empty = "```js\n```\n```python\n```\n"
+    empty = "```ruby\n```\n```python\n```\n"
     transformed, count = contract_only_code_blocks(empty, enabled=True)
     assert count == 2
     assert transformed.count(OMITTED_CODE_BLOCK) == 1
@@ -304,6 +304,262 @@ def test_tab_indented_list_and_quote_fences_are_contracted() -> None:
     )
 
 
+def test_javascript_contract_keeps_exported_declarations_only() -> None:
+    source = """Before
+```javascript EXTRA_INFO
+import x from "secret-import";
+export const API_TOKEN = "SECRET_CONST";
+export function calculatePrice(items, coupon = "SAVE50") {
+  const secret = 42;
+  return items.length * secret;
+}
+function privateHelper(secret = "x") { return secret; }
+export class PriceCalculator extends Base {
+  static rate = 7;
+  #hidden = 1;
+  label = "private-label";
+  constructor(base = 42) { this.base = base; }
+  _internal(x) { return x * 2; }
+  quote(amount = 3) { return `secret-${amount}`; }
+}
+export default function defaultThing(a) { return a; }
+```
+After
+"""
+    transformed, count = contract_only_code_blocks(source, enabled=True)
+
+    assert count == 1
+    for leaked in (
+        "secret-import",
+        "SECRET_CONST",
+        "SAVE50",
+        "private-label",
+        "secret-",
+        "privateHelper",
+        "#hidden",
+        "_internal",
+        "EXTRA_INFO",
+        "42",
+        "amount = 3",
+    ):
+        assert leaked not in transformed
+    assert transformed.startswith("Before\n```javascript\n")
+    assert transformed.endswith("```\nAfter\n")
+    assert "export function calculatePrice(items, coupon = ...) { ... }" in transformed
+    assert "export class PriceCalculator extends Base" in transformed
+    assert "constructor(base = ...) { ... }" in transformed
+    assert "quote(amount = ...) { ... }" in transformed
+    assert "export default function defaultThing(a) { ... }" in transformed
+
+
+def test_typescript_contract_strips_bodies_defaults_and_private_members() -> None:
+    source = """```typescript SECRET_META
+import type { X } from "secret-import";
+export interface User { id: number; name?: string; /* hidden */ }
+export type ID = string | number;
+export const TOKEN: string = "SECRET_CONST";
+export function calculate(items: number[], coupon: string = "SAVE50"): number {
+  const secret = 42;
+  return items.length * secret;
+}
+export abstract class Calc<T extends object> implements Base {
+  private hidden: string = "secret";
+  protected secretField: number = 1;
+  rate: number = 7;
+  constructor(base: number = 42, private secretToken: string = "SYNTHETIC_CTOR") {
+    this.rate = base;
+  }
+  public quote(amount: number = 3): string { return `secret-${amount}`; }
+  private _internal(x: number): number { return x * 2; }
+  abstract method?(x: number): string;
+}
+```
+"""
+    transformed, count = contract_only_code_blocks(source, enabled=True)
+
+    assert count == 1
+    for leaked in (
+        "secret-import",
+        "SECRET_META",
+        "SECRET_CONST",
+        "SAVE50",
+        "secretField",
+        "private hidden",
+        "_internal",
+        "return",
+        "const secret",
+        "amount: number = 3",
+        "secretToken",
+        "SYNTHETIC_CTOR",
+    ):
+        assert leaked not in transformed
+    assert "export interface User { id: number; name?: string; }" in transformed
+    assert "export type ID = string | number;" in transformed
+    assert "export const TOKEN: string;" in transformed
+    assert "export function calculate(items: number[], coupon: string = ...): number { ... }" in (
+        transformed
+    )
+    assert "export abstract class Calc<T extends object> implements Base" in transformed
+    assert "rate: number;" in transformed
+    assert "constructor(base: number = ..., ...) { ... }" in transformed
+    assert "public quote(amount: number = ...): string { ... }" in transformed
+    assert "abstract method?(x: number): string;" in transformed
+
+
+def test_tsx_and_jsx_aliases_are_contracted() -> None:
+    source = (
+        "```tsx\n"
+        "export function Card(props: { title: string }): JSX.Element {\n"
+        "  const secret = 'SYNTHETIC_SECRET';\n"
+        "  return <div>{props.title}</div>;\n"
+        "}\n"
+        "```\n"
+        "```jsx\n"
+        "export function Badge(props) {\n"
+        "  return <span>{props.label}</span>;\n"
+        "}\n"
+        "```\n"
+    )
+    transformed, count = contract_only_code_blocks(source, enabled=True)
+
+    assert count == 2
+    assert "SYNTHETIC_SECRET" not in transformed
+    assert "props.label" not in transformed
+    assert "export function Card(props: { title: string }): JSX.Element { ... }" in transformed
+    assert "export function Badge(props) { ... }" in transformed
+    assert transformed.startswith("```tsx\n")
+    assert "\n```javascript\n" in transformed
+
+
+def test_go_contract_keeps_exported_signatures_and_types_only() -> None:
+    source = """```go EXTRA
+package billing
+
+import "secret/import"
+
+const apiToken = "SECRET_CONST"
+const PublicToken string = "SECRET_PUBLIC"
+
+var PublicValue int = 42
+var privateValue = 43
+
+func privateHelper(secret string) string { return secret }
+
+func Calculate(items []int, coupon string) int {
+    secret := 42
+    return len(items) * secret
+}
+
+type PriceCalculator struct {
+    Rate int
+    hidden string
+    Base int `json:"base"`
+}
+
+type Reader interface {
+    Read(p []byte) (n int, err error)
+    internal() error
+    io.Reader
+}
+
+func (p *PriceCalculator) Quote(amount int) string {
+    return "secret"
+}
+
+func (p *PriceCalculator) _internal(x int) int { return x * 2 }
+```
+"""
+    transformed, count = contract_only_code_blocks(source, enabled=True)
+
+    assert count == 1
+    for leaked in (
+        "secret/import",
+        "SECRET_CONST",
+        "SECRET_PUBLIC",
+        "privateHelper",
+        "privateValue",
+        "hidden",
+        "json:",
+        "internal()",
+        "return",
+        "secret := 42",
+        "_internal",
+        "EXTRA",
+    ):
+        assert leaked not in transformed
+    assert "func Calculate(items []int, coupon string) int { ... }" in transformed
+    assert "func (p *PriceCalculator) Quote(amount int) string { ... }" in transformed
+    assert "type PriceCalculator struct" in transformed
+    assert "Rate int" in transformed
+    assert "Base int" in transformed
+    assert "type Reader interface" in transformed
+    assert "Read(p []byte) (n int, err error)" in transformed
+    assert "io.Reader" in transformed
+    assert "const PublicToken string" in transformed
+    assert "var PublicValue int" in transformed
+    assert transformed.startswith("```go\n")
+
+
+def test_c_contract_keeps_non_static_functions_and_types_only() -> None:
+    source = """```c EXTRA
+#include "secret.h"
+#define SECRET_TOKEN "hidden"
+static int helper(int x) { return x * 2; }
+int calculate_price(const int *items, int count, int tax) {
+    int secret = 42;
+    return count * secret + tax;
+}
+struct PriceCalculator {
+    int rate;
+    char *label;
+};
+struct Holder {
+    enum Mode { FAST = 7, SLOW = 8 } mode;
+};
+typedef struct { int x; } Point;
+enum Color { RED = 1, BLUE = 2 };
+const char *api_name = "secret";
+```
+"""
+    transformed, count = contract_only_code_blocks(source, enabled=True)
+
+    assert count == 1
+    for leaked in (
+        "secret.h",
+        "SECRET_TOKEN",
+        "hidden",
+        "helper",
+        "secret = 42",
+        "return",
+        "RED = 1",
+        "BLUE = 2",
+        "FAST = 7",
+        "SLOW = 8",
+        "api_name",
+        "EXTRA",
+    ):
+        assert leaked not in transformed
+    assert "int calculate_price(const int *items, int count, int tax) { ... }" in transformed
+    assert "struct PriceCalculator" in transformed
+    assert "int rate;" in transformed
+    assert "char *label;" in transformed
+    assert "struct Holder" in transformed
+    assert "enum Mode { FAST, SLOW }" in transformed
+    assert "typedef struct { int x; } Point;" in transformed
+    assert "enum Color { RED, BLUE };" in transformed
+    assert transformed.startswith("```c\n")
+
+
+def test_missing_tree_sitter_parser_fails_closed(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("frostgate.ingress.code_contract._make_parser", lambda language: None)
+    source = "```javascript\nexport function hidden() { return 'SYNTHETIC_SECRET'; }\n```\n"
+    transformed, count = contract_only_code_blocks(source, enabled=True)
+
+    assert count == 1
+    assert "SYNTHETIC_SECRET" not in transformed
+    assert OMITTED_CODE_BLOCK in transformed
+
+
 @pytest.mark.parametrize(
     "source",
     [
@@ -408,4 +664,5 @@ def test_fence_info_string_is_removed() -> None:
     assert "do-not-forward" not in transformed
     assert "def ok() -> int:" in transformed
     assert transformed.startswith("```python\n")
-    assert OMITTED_CODE_BLOCK in transformed
+    assert "\n```javascript\n" in transformed
+    assert NO_PUBLIC_CONTRACT in transformed

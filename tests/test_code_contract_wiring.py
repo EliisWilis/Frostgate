@@ -150,13 +150,60 @@ async def test_contract_enabled_omits_unsupported_fence_before_provider(settings
     provider = _FakeProvider("plain answer")
     app = create_app(settings, http_client=provider)
     app.state.http_client = provider
-    code = "```ts\nconst customerSecret = 'synthetic-do-not-forward';\n```"
+    code = "```ruby\nsecret = 'synthetic-do-not-forward'\n```"
     response = await _chat(app, {"model": "test", "messages": [{"role": "user", "content": code}]})
 
     assert response.status_code == 200
     sent = json.dumps(provider.calls[0][1])
     assert "synthetic-do-not-forward" not in sent
     assert "[frostgate: code block omitted]" in sent
+
+
+@pytest.mark.asyncio
+async def test_contract_enabled_reduces_supported_language_fences_before_provider(
+    settings, monkeypatch
+):
+    from dataclasses import replace
+
+    monkeypatch.setenv("FROSTGATE_GROQ_API_KEY", "groq-test-key")
+    settings = replace(settings, code_contract_only_enabled=True)
+    provider = _FakeProvider("plain answer")
+    app = create_app(settings, http_client=provider)
+    app.state.http_client = provider
+    code = (
+        "```javascript\n"
+        "export function jsTotal(items) {\n"
+        "  return items.length * 41;\n"
+        "}\n"
+        "```\n"
+        "```typescript\n"
+        "export function tsTotal(items: number[]): number {\n"
+        "  return items.length * 42;\n"
+        "}\n"
+        "```\n"
+        "```go\n"
+        "func GoTotal(items []int) int {\n"
+        "  return len(items) * 43\n"
+        "}\n"
+        "```\n"
+        "```c\n"
+        "int c_total(int count) {\n"
+        "  return count * 44;\n"
+        "}\n"
+        "```\n"
+    )
+    response = await _chat(app, {"model": "test", "messages": [{"role": "user", "content": code}]})
+
+    assert response.status_code == 200
+    sent = json.dumps(provider.calls[0][1])
+    for leaked in ("items.length * 41", "items.length * 42", "len(items) * 43", "count * 44"):
+        assert leaked not in sent
+    assert "export function jsTotal(items) { ... }" in sent
+    assert "export function tsTotal(items: number[]): number { ... }" in sent
+    assert "func GoTotal(items []int) int { ... }" in sent
+    assert "int c_total(int count) { ... }" in sent
+    audit = json.loads(settings.audit_path.read_text(encoding="utf-8").splitlines()[0])
+    assert audit["counts"]["code_blocks_contracted"] == 4
 
 
 @pytest.mark.asyncio
