@@ -155,3 +155,157 @@ def test_surrogate_python_source_is_omitted() -> None:
 def test_prose_and_inline_code_are_not_rewritten() -> None:
     source = "Use `secret_function()` in prose with x = 1.\n"
     assert contract_only_code_blocks(source, enabled=True) == (source, 0)
+
+
+def test_blockquote_python_fence_is_contracted() -> None:
+    source = """Before
+> ```python
+> def total(items: list[int], tax: int = 21) -> int:
+>     return sum(items) * tax
+> ```
+After
+"""
+    transformed, count = contract_only_code_blocks(source, enabled=True)
+
+    assert count == 1
+    assert "sum(items) * tax" not in transformed
+    assert "def total(items: list[int], tax: int=...) -> int:" in transformed
+    assert transformed.startswith("Before\n> ```python\n")
+    assert transformed.endswith("> ```\nAfter\n")
+
+
+def test_list_python_fence_is_contracted() -> None:
+    source = (
+        "1. item\n\n"
+        "    ```python\n"
+        "    def total(items: list[int]) -> int:\n"
+        "        return sum(items) * 42\n"
+        "    ```\n"
+    )
+    transformed, count = contract_only_code_blocks(source, enabled=True)
+
+    assert count == 1
+    assert "sum(items) * 42" not in transformed
+    assert "def total(items: list[int]) -> int:" in transformed
+    assert "[frostgate:" not in transformed
+
+
+def test_same_line_list_python_fence_is_contracted() -> None:
+    source = (
+        "- ```python\n  def total(items: list[int]) -> int:\n      return sum(items) * 42\n  ```\n"
+    )
+    transformed, count = contract_only_code_blocks(source, enabled=True)
+
+    assert count == 1
+    assert "sum(items) * 42" not in transformed
+    assert "return" not in transformed
+    assert transformed == ("- ```python\n  def total(items: list[int]) -> int:\n      ...\n  ```\n")
+
+
+def test_same_line_ordered_list_and_quote_list_fences_are_contracted() -> None:
+    source = (
+        "1. ```python\n"
+        "   def first(items: list[int]) -> int:\n"
+        "       return sum(items) * 42\n"
+        "   ```\n"
+        "\n"
+        "> - ```python\n"
+        ">   def second(items: list[int]) -> int:\n"
+        ">       return sum(items) * 43\n"
+        ">   ```\n"
+    )
+    transformed, count = contract_only_code_blocks(source, enabled=True)
+
+    assert count == 2
+    assert "sum(items)" not in transformed
+    assert "return" not in transformed
+    assert transformed == (
+        "1. ```python\n"
+        "   def first(items: list[int]) -> int:\n"
+        "       ...\n"
+        "   ```\n"
+        "\n"
+        "> - ```python\n"
+        ">   def second(items: list[int]) -> int:\n"
+        ">       ...\n"
+        ">   ```\n"
+    )
+
+
+def test_mixed_list_and_quote_container_fences_are_contracted() -> None:
+    source = (
+        "- > ```python SYNTHETIC_INFO\n"
+        "  > def in_quote(items: list[int]) -> int:\n"
+        "  >     return sum(items) * 44\n"
+        "  > ```\n"
+        "\n"
+        "> - > ```python\n"
+        ">   > def in_quote_list(items: list[int]) -> int:\n"
+        ">   >     return sum(items) * 45\n"
+        ">   > ```\n"
+    )
+    transformed, count = contract_only_code_blocks(source, enabled=True)
+
+    assert count == 2
+    assert "SYNTHETIC_INFO" not in transformed
+    assert "sum(items)" not in transformed
+    assert "return" not in transformed
+    assert transformed == (
+        "- > ```python\n"
+        "  > def in_quote(items: list[int]) -> int:\n"
+        "  >     ...\n"
+        "  > ```\n"
+        "\n"
+        "> - > ```python\n"
+        ">   > def in_quote_list(items: list[int]) -> int:\n"
+        ">   >     ...\n"
+        ">   > ```\n"
+    )
+
+
+@pytest.mark.parametrize("trailing", ["\u00a0", "\u2003"])
+def test_closing_fence_rejects_non_ascii_trailing_whitespace(trailing: str) -> None:
+    source = (
+        "```python\n"
+        "def ok() -> int:\n"
+        "    return 1\n"
+        f"```{trailing}\n"
+        "SECRET_AFTER = 'do-not-forward'\n"
+        "```\n"
+    )
+    transformed, count = contract_only_code_blocks(source, enabled=True)
+
+    assert count == 1
+    assert "SECRET_AFTER" not in transformed
+    assert "do-not-forward" not in transformed
+    assert OMITTED_CODE_BLOCK in transformed
+
+
+def test_closing_fence_allows_ascii_space_and_tab() -> None:
+    source = "```python\ndef ok() -> int:\n    return 1\n``` \t\n"
+    transformed, count = contract_only_code_blocks(source, enabled=True)
+
+    assert count == 1
+    assert "def ok() -> int:" in transformed
+    assert "return 1" not in transformed
+
+
+def test_fence_info_string_is_removed() -> None:
+    source = (
+        "```python SECRET_INFO\n"
+        "def ok() -> int:\n"
+        "    return 1\n"
+        "```\n"
+        "```javascript SECRET_META\n"
+        "const hidden = 'do-not-forward';\n"
+        "```\n"
+    )
+    transformed, count = contract_only_code_blocks(source, enabled=True)
+
+    assert count == 2
+    assert "SECRET_INFO" not in transformed
+    assert "SECRET_META" not in transformed
+    assert "do-not-forward" not in transformed
+    assert "def ok() -> int:" in transformed
+    assert transformed.startswith("```python\n")
+    assert OMITTED_CODE_BLOCK in transformed

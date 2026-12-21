@@ -11,12 +11,15 @@ When enabled, a fenced Markdown code block is rewritten before forwarding:
 - **Everything else** — function and method bodies, default values, decorators,
   imports, comments, docstrings, unannotated module and class assignments,
   and private names starting with a single underscore — is removed.
+- **Opening fences** are normalized to the fence marker and recognized language
+  label; extra info-string text such as filenames or titles is dropped.
 - **Unsupported or unsafe blocks** — other languages, unlabelled fences,
   malformed Python, blocks over 1 MiB, and unterminated fences — have their
   body replaced with `[frostgate: code block omitted]`. They are not forwarded
   unchanged. A fenced Python block with no public declarations is replaced with
   `[frostgate: no public declarations]`. An unterminated fence treats the rest
   of the string as block content and replaces it with the omission marker.
+  Closing fences must be followed only by ASCII spaces or tabs.
 
 The output is a readable, non-runnable contract summary. It is not rewritten
 back on the response, and generated code in the provider response is not hidden
@@ -75,8 +78,16 @@ adapter's `chat_request` event during an agent run).
 
 ## Limits
 
-- Only fenced Markdown code blocks are recognized. Prose, inline code, and
-  unfenced file contents are not detected or rewritten.
+- Only CommonMark-valid fenced Markdown code blocks are recognized, including
+  fences inside blockquotes or list items, fences directly after a list marker,
+  and mixed blockquote/list containers. Prose, inline code, indented code
+  blocks, and unfenced file contents are not detected or rewritten; fence-like
+  lines that are not valid fences under CommonMark rules (such as a list marker
+  without following whitespace or with five or more spaces) pass through as
+  ordinary Markdown.
+- List continuation indentation is matched using ASCII spaces. Tab-indented
+  list continuations fail closed to the omission marker instead of being
+  contracted.
 - Only Python is parsed. JavaScript, TypeScript, Go, and other languages are
   omitted rather than approximated.
 - Public names, annotations, class bases, and module-level annotated fields are

@@ -6,10 +6,12 @@ docstrings, imports, decorators, and private declarations are removed. Other
 languages, malformed/oversized blocks, and unterminated fences are replaced by
 an omission marker instead of being forwarded unchanged.
 
-Only fenced Markdown code is considered. Prose, inline code, and unfenced source
-are not detected. The output is a non-runnable summary, not an equivalence
-transformation, and annotations or public signatures may still reveal domain
-details. Parsing is synchronous and bounded per block.
+Only fenced Markdown code is considered, including fences nested in blockquotes
+and list items. Prose, inline code, and unfenced source are not detected. Fence
+info strings are normalized to the recognized language label. The output is a
+non-runnable summary, not an equivalence transformation, and annotations or
+public signatures may still reveal domain details. Parsing is synchronous and
+bounded per block.
 """
 
 from __future__ import annotations
@@ -33,6 +35,7 @@ _LANGUAGE_ALIASES = {
     "python3": "python",
     "pyi": "python",
 }
+_Container = tuple[str, int]
 
 
 def contract_only_code_blocks(text: str, enabled: bool = False) -> tuple[str, int]:
@@ -51,32 +54,55 @@ def contract_only_code_blocks(text: str, enabled: bool = False) -> tuple[str, in
     output: list[str] = []
     total = 0
     index = 0
+    containers: list[_Container] = []
     while index < len(lines):
-        opening = _fence_open(lines[index])
-        if opening is None:
-            output.append(lines[index])
+        line = lines[index]
+        content = _without_line_ending(line)
+        if not content.strip(" \t"):
+            output.append(line)
             index += 1
             continue
 
-        marker, width, language = opening
+        containers, pos = _parse_line_containers(content, containers)
+        opening = _fence_open(content[pos:])
+        if opening is None:
+            output.append(line)
+            index += 1
+            continue
+
+        marker, width, language, fence_indent = opening
         close_index = index + 1
-        while close_index < len(lines) and not _is_closing_fence(lines[close_index], marker, width):
+        while close_index < len(lines):
+            close_content = _without_line_ending(lines[close_index])
+            matched, close_pos = _match_containers(close_content, containers)
+            if matched and _is_closing_fence(close_content[close_pos:], marker, width):
+                break
             close_index += 1
 
-        output.append(lines[index])
+        opening_prefix = content[:pos] + " " * fence_indent
+        block_prefix = _container_prefix(containers) + " " * fence_indent
+        opening_ending = _line_ending(line) or "\n"
+        output.append(_fence_line(opening_prefix, marker, width, language, opening_ending))
         if close_index == len(lines):
             # Fail closed: everything after an unterminated fence is its body.
-            if not lines[index].endswith(("\n", "\r")):
-                output.append("\n")
-            output.append(OMITTED_CODE_BLOCK + "\n")
+            output.append(block_prefix + OMITTED_CODE_BLOCK + "\n")
             total += 1
             break
 
-        body = "".join(lines[index + 1 : close_index])
-        transformed, changed = _contract_body(body, language)
-        output.append(transformed)
+        body_parts: list[str] = []
+        for body_line in lines[index + 1 : close_index]:
+            body_content = _without_line_ending(body_line)
+            body_ending = _line_ending(body_line)
+            matched, body_pos = _match_containers(body_content, containers)
+            if not matched:
+                body_parts.append(body_line)
+                continue
+            body_rest = _strip_up_to_spaces(body_content[body_pos:], fence_indent)
+            body_parts.append(body_rest + body_ending)
+        transformed, changed = _contract_body("".join(body_parts), language)
+        output.append(_prefix_block(transformed, block_prefix))
         total += changed
-        output.append(lines[close_index])
+        output.append(block_prefix + marker * width + _line_ending(lines[close_index]))
         index = close_index + 1
 
     return "".join(output), total
@@ -170,7 +196,7 @@ def _contract_class(node: ast.ClassDef) -> ast.ClassDef:
     return cloned
 
 
-def _fence_open(line: str) -> tuple[str, int, str | None] | None:
+def _fence_open(line: str) -> tuple[str, int, str | None, int] | None:
     content = _without_line_ending(line)
     indent = len(content) - len(content.lstrip(" "))
     if indent > 3 or indent == len(content):
@@ -184,11 +210,11 @@ def _fence_open(line: str) -> tuple[str, int, str | None] | None:
     width = end - indent
     if width < 3:
         return None
-    info = content[end:].strip()
+    info = content[end:].strip(" \t")
     if marker == "`" and "`" in info:
         return None
-    first_word = info.split(None, 1)[0].casefold() if info else ""
-    return marker, width, _LANGUAGE_ALIASES.get(first_word)
+    first_word = _first_info_word(info).casefold() if info else ""
+    return marker, width, _LANGUAGE_ALIASES.get(first_word), indent
 
 
 def _is_closing_fence(line: str, marker: str, minimum_width: int) -> bool:
@@ -199,7 +225,160 @@ def _is_closing_fence(line: str, marker: str, minimum_width: int) -> bool:
     end = indent
     while end < len(content) and content[end] == marker:
         end += 1
-    return end - indent >= minimum_width and not content[end:].strip()
+    return end - indent >= minimum_width and not content[end:].strip(" \t")
+
+
+def _first_info_word(info: str) -> str:
+    end = len(info)
+    for index, char in enumerate(info):
+        if char in (" ", "\t"):
+            end = index
+            break
+    return info[:end]
+
+
+def _fence_line(
+    prefix: str,
+    marker: str,
+    width: int,
+    language: str | None,
+    ending: str,
+) -> str:
+    return f"{prefix}{marker * width}{language or ''}{ending}"
+
+
+def _prefix_block(text: str, prefix: str) -> str:
+    if not prefix:
+        return text
+    return "".join(prefix + line for line in text.splitlines(keepends=True))
+
+
+def _strip_up_to_spaces(text: str, count: int) -> str:
+    index = 0
+    while index < count and index < len(text) and text[index] == " ":
+        index += 1
+    return text[index:]
+
+
+def _line_ending(line: str) -> str:
+    content = _without_line_ending(line)
+    return line[len(content) :]
+
+
+def _parse_line_containers(
+    content: str,
+    containers: list[_Container],
+) -> tuple[list[_Container], int]:
+    matched: list[_Container] = []
+    pos = 0
+    for container in containers:
+        kind, width = container
+        if kind == "quote":
+            next_pos = _consume_quote(content, pos)
+        else:
+            next_pos = _consume_indent(content, pos, width)
+        if next_pos is None:
+            break
+        matched.append(container)
+        pos = next_pos
+
+    while pos < len(content):
+        quote_end = _consume_quote(content, pos)
+        if quote_end is not None:
+            matched.append(("quote", 0))
+            pos = quote_end
+            continue
+        marker = _consume_list_marker(content, pos)
+        if marker is not None:
+            indent, next_pos = marker
+            matched.append(("list", indent))
+            pos = next_pos
+            continue
+        break
+    return matched, pos
+
+
+def _match_containers(content: str, containers: list[_Container]) -> tuple[bool, int]:
+    pos = 0
+    for kind, width in containers:
+        if kind == "quote":
+            next_pos = _consume_quote(content, pos)
+        else:
+            next_pos = _consume_indent(content, pos, width)
+        if next_pos is None:
+            return False, 0
+        pos = next_pos
+    return True, pos
+
+
+def _consume_quote(content: str, pos: int) -> int | None:
+    index = pos
+    spaces = 0
+    while index < len(content) and content[index] == " " and spaces < 3:
+        index += 1
+        spaces += 1
+    if index >= len(content) or content[index] != ">":
+        return None
+    index += 1
+    if index < len(content) and content[index] in (" ", "\t"):
+        index += 1
+    return index
+
+
+def _consume_indent(content: str, pos: int, width: int) -> int | None:
+    end = pos + width
+    if end <= len(content) and content[pos:end] == " " * width:
+        return end
+    return None
+
+
+def _consume_list_marker(content: str, pos: int) -> tuple[int, int] | None:
+    index = pos
+    spaces = 0
+    while index < len(content) and content[index] == " " and spaces < 3:
+        index += 1
+        spaces += 1
+    if index >= len(content):
+        return None
+    marker = content[index]
+    if marker in "-+*":
+        marker_width = 1
+    elif marker.isascii() and marker.isdigit():
+        end = index
+        while (
+            end < len(content)
+            and content[end].isascii()
+            and content[end].isdigit()
+            and end - index < 9
+        ):
+            end += 1
+        if end >= len(content) or content[end] not in ".)":
+            return None
+        marker_width = end - index + 1
+    else:
+        return None
+
+    after_marker = index + marker_width
+    if after_marker >= len(content):
+        padding = 1
+    else:
+        if content[after_marker] not in (" ", "\t"):
+            return None
+        end = after_marker
+        while end < len(content) and content[end] in (" ", "\t"):
+            end += 1
+        padding = end - after_marker
+        if padding > 4:
+            padding = 1
+    indent = spaces + marker_width + padding
+    return indent, after_marker + padding
+
+
+def _container_prefix(containers: list[_Container]) -> str:
+    parts: list[str] = []
+    for kind, width in containers:
+        parts.append("> " if kind == "quote" else " " * width)
+    return "".join(parts)
 
 
 def _without_line_ending(line: str) -> str:

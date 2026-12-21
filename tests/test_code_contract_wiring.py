@@ -333,3 +333,63 @@ async def test_contract_enabled_reduces_responses_input(settings, monkeypatch):
     assert "def total(items: list[int]) -> int:" in sent
     audit = json.loads(settings.audit_path.read_text(encoding="utf-8").splitlines()[0])
     assert audit["counts"]["code_blocks_contracted"] == 1
+
+
+@pytest.mark.asyncio
+async def test_contract_enabled_reduces_container_fences_and_drops_info_text(settings, monkeypatch):
+    from dataclasses import replace
+
+    monkeypatch.setenv("FROSTGATE_GROQ_API_KEY", "groq-test-key")
+    settings = replace(settings, code_contract_only_enabled=True)
+    provider = _FakeProvider("plain answer")
+    app = create_app(settings, http_client=provider)
+    app.state.http_client = provider
+    code = (
+        "> ```python SYNTHETIC_INFO\n"
+        "> def total(items: list[int]) -> int:\n"
+        ">     return sum(items) * 42\n"
+        "> ```\n"
+        "> - ```python\n"
+        ">   def nested(items: list[int]) -> int:\n"
+        ">       return 'synthetic-body-secret'\n"
+        ">   ```"
+    )
+    response = await _chat(app, {"model": "test", "messages": [{"role": "user", "content": code}]})
+
+    assert response.status_code == 200
+    sent = json.dumps(provider.calls[0][1])
+    assert "SYNTHETIC_INFO" not in sent
+    assert "sum(items) * 42" not in sent
+    assert "synthetic-body-secret" not in sent
+    assert "def total(items: list[int]) -> int:" in sent
+    assert "def nested(items: list[int]) -> int:" in sent
+    audit = json.loads(settings.audit_path.read_text(encoding="utf-8").splitlines()[0])
+    assert audit["counts"]["code_blocks_contracted"] == 2
+
+
+@pytest.mark.asyncio
+async def test_contract_enabled_fails_closed_on_unicode_closing_whitespace(settings, monkeypatch):
+    from dataclasses import replace
+
+    monkeypatch.setenv("FROSTGATE_GROQ_API_KEY", "groq-test-key")
+    settings = replace(settings, code_contract_only_enabled=True)
+    provider = _FakeProvider("plain answer")
+    app = create_app(settings, http_client=provider)
+    app.state.http_client = provider
+    code = (
+        "```python\n"
+        "def ok() -> int:\n"
+        "    return 1\n"
+        "```\u00a0\n"
+        "SECRET_AFTER = 'synthetic-after'\n"
+        "```\n"
+    )
+    response = await _chat(app, {"model": "test", "messages": [{"role": "user", "content": code}]})
+
+    assert response.status_code == 200
+    sent = json.dumps(provider.calls[0][1])
+    assert "SECRET_AFTER" not in sent
+    assert "synthetic-after" not in sent
+    assert "[frostgate: code block omitted]" in sent
+    audit = json.loads(settings.audit_path.read_text(encoding="utf-8").splitlines()[0])
+    assert audit["counts"]["code_blocks_contracted"] == 1
