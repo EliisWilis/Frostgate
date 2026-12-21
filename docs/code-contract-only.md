@@ -20,6 +20,13 @@ When enabled, a fenced Markdown code block is rewritten before forwarding:
   `[frostgate: no public declarations]`. An unterminated fence treats the rest
   of the string as block content and replaces it with the omission marker.
   Closing fences must be followed only by ASCII spaces or tabs.
+- **Fence-like non-CommonMark variants** — such as a list marker with no
+  following space, five or more spaces after a list marker, excessive
+  indentation after a blockquote/list prefix, or a fence pushed into indented
+  code by leading whitespace or tabs — are collapsed to their container or
+  indentation prefix plus `[frostgate: code block omitted]`. Content through the
+  matching closing fence is dropped; if no closing fence exists, the rest of
+  the input is dropped.
 
 The output is a readable, non-runnable contract summary. It is not rewritten
 back on the response, and generated code in the provider response is not hidden
@@ -78,16 +85,18 @@ adapter's `chat_request` event during an agent run).
 
 ## Limits
 
-- Only CommonMark-valid fenced Markdown code blocks are recognized, including
-  fences inside blockquotes or list items, fences directly after a list marker,
-  and mixed blockquote/list containers. Prose, inline code, indented code
-  blocks, and unfenced file contents are not detected or rewritten; fence-like
-  lines that are not valid fences under CommonMark rules (such as a list marker
-  without following whitespace or with five or more spaces) pass through as
-  ordinary Markdown.
-- List continuation indentation is matched using ASCII spaces. Tab-indented
-  list continuations fail closed to the omission marker instead of being
-  contracted.
+- Only CommonMark-valid fenced Markdown code blocks are contracted or omitted
+  with retained fences, including fences inside blockquotes or list items,
+  fences directly after a list marker, and mixed blockquote/list containers.
+  Tabs in fence, container, and body indentation are expanded to four-column
+  tab stops before matching and parsing. Ordinary prose, inline code, unfenced
+  file contents, and indented code without a fence-like opening line are not
+  detected or rewritten.
+- Fence-like lines that are not valid fences under CommonMark rules (such as a
+  list marker without following whitespace, five or more spaces after a list
+  marker, or excessive/tab indentation that makes the line indented code) fail
+  closed as described above. Indented code containing a fence-like opening line
+  is therefore omitted through its closing fence or the end of input.
 - Only Python is parsed. JavaScript, TypeScript, Go, and other languages are
   omitted rather than approximated.
 - Public names, annotations, class bases, and module-level annotated fields are

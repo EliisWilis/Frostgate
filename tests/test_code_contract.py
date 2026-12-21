@@ -263,6 +263,106 @@ def test_mixed_list_and_quote_container_fences_are_contracted() -> None:
     )
 
 
+def test_tab_indented_list_and_quote_fences_are_contracted() -> None:
+    source = (
+        "-\t```python\n"
+        "\tdef total(items: list[int]) -> int:\n"
+        "\t\treturn sum(items) * 42\n"
+        "\t```\n"
+        "\n"
+        "1.\t```python\n"
+        "\tdef other(items: list[int]) -> int:\n"
+        "\t\treturn sum(items) * 43\n"
+        "\t```\n"
+        "\n"
+        ">\t```python\n"
+        ">\tdef quoted(items: list[int]) -> int:\n"
+        ">\t\treturn sum(items) * 44\n"
+        ">\t```\n"
+    )
+    transformed, count = contract_only_code_blocks(source, enabled=True)
+
+    assert count == 3
+    assert "sum(items)" not in transformed
+    assert "return" not in transformed
+    assert OMITTED_CODE_BLOCK not in transformed
+    assert transformed == (
+        "-   ```python\n"
+        "    def total(items: list[int]) -> int:\n"
+        "        ...\n"
+        "    ```\n"
+        "\n"
+        "1.  ```python\n"
+        "    def other(items: list[int]) -> int:\n"
+        "        ...\n"
+        "    ```\n"
+        "\n"
+        ">   ```python\n"
+        ">   def quoted(items: list[int]) -> int:\n"
+        ">       ...\n"
+        ">   ```\n"
+    )
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "-```python\n  def hidden():\n      return 'SYNTHETIC_SECRET'\n  ```\nAfter\n",
+        "1.```python\n   def hidden():\n       return 'SYNTHETIC_SECRET'\n   ```\nAfter\n",
+        "-     ```python\n  def hidden():\n      return 'SYNTHETIC_SECRET'\n  ```\nAfter\n",
+        "1.     ```python\n   def hidden():\n       return 'SYNTHETIC_SECRET'\n   ```\nAfter\n",
+        ">     ```python\n>     def hidden():\n>         return 'SYNTHETIC_SECRET'\n>     ```\nAfter\n",
+        "> -```python\n>   def hidden():\n>       return 'SYNTHETIC_SECRET'\n>   ```\nAfter\n",
+        "- >     ```python\n  >     def hidden():\n  >         return 'SYNTHETIC_SECRET'\n  >     ```\nAfter\n",
+        "\t```python\n\tdef hidden():\n\t\treturn 'SYNTHETIC_SECRET'\n\t```\nAfter\n",
+        "    ```python\n    def hidden():\n        return 'SYNTHETIC_SECRET'\n    ```\nAfter\n",
+        ">\t\t```python\n>\t\tdef hidden():\n>\t\t\treturn 'SYNTHETIC_SECRET'\n>\t\t```\nAfter\n",
+        "-~~~python\n  def hidden():\n      return 'SYNTHETIC_SECRET'\n  ~~~\nAfter\n",
+    ],
+    ids=[
+        "bullet-no-space",
+        "ordered-no-space",
+        "bullet-five-spaces",
+        "ordered-five-spaces",
+        "quote-five-spaces",
+        "quote-bullet-no-space",
+        "bullet-quote-five-spaces",
+        "tab-indented-top",
+        "space-indented-top",
+        "quote-double-tab",
+        "bullet-no-space-tilde",
+    ],
+)
+def test_fence_like_non_commonmark_variants_fail_closed(source: str) -> None:
+    transformed, count = contract_only_code_blocks(source, enabled=True)
+
+    assert count == 1
+    assert "SYNTHETIC_SECRET" not in transformed
+    assert "def hidden" not in transformed
+    assert "return" not in transformed
+    assert transformed.count(OMITTED_CODE_BLOCK) == 1
+    assert "After\n" in transformed
+
+
+def test_unclosed_suspicious_fence_omits_rest() -> None:
+    source = "-```python\n  def hidden():\n      return 'SYNTHETIC_SECRET'\nAfter\n"
+    transformed, count = contract_only_code_blocks(source, enabled=True)
+
+    assert count == 1
+    assert transformed == f"- {OMITTED_CODE_BLOCK}\n"
+    assert "SYNTHETIC_SECRET" not in transformed
+    assert "After" not in transformed
+
+
+def test_non_fence_indented_and_inline_markdown_passes_through() -> None:
+    source = (
+        "    SECRET = 'indented-code-not-fenced'\n"
+        "- ```inline``` sample\n"
+        "-     prose with indent but no fence\n"
+    )
+    assert contract_only_code_blocks(source, enabled=True) == (source, 0)
+
+
 @pytest.mark.parametrize("trailing", ["\u00a0", "\u2003"])
 def test_closing_fence_rejects_non_ascii_trailing_whitespace(trailing: str) -> None:
     source = (

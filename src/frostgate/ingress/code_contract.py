@@ -7,11 +7,14 @@ languages, malformed/oversized blocks, and unterminated fences are replaced by
 an omission marker instead of being forwarded unchanged.
 
 Only fenced Markdown code is considered, including fences nested in blockquotes
-and list items. Prose, inline code, and unfenced source are not detected. Fence
-info strings are normalized to the recognized language label. The output is a
-non-runnable summary, not an equivalence transformation, and annotations or
-public signatures may still reveal domain details. Parsing is synchronous and
-bounded per block.
+and list items. Tabs in fence, container, and body lines are expanded to
+four-column tab stops before matching and parsing. Fence-like lines that are not
+valid CommonMark fences fail closed through the matching closing fence or end of
+input. Prose, inline code, and unfenced
+source are not detected. Fence info strings are normalized to the recognized
+language label. The output is a non-runnable summary, not an equivalence
+transformation, and annotations or public signatures may still reveal domain
+details. Parsing is synchronous and bounded per block.
 """
 
 from __future__ import annotations
@@ -57,7 +60,7 @@ def contract_only_code_blocks(text: str, enabled: bool = False) -> tuple[str, in
     containers: list[_Container] = []
     while index < len(lines):
         line = lines[index]
-        content = _without_line_ending(line)
+        content = _without_line_ending(line).expandtabs(4)
         if not content.strip(" \t"):
             output.append(line)
             index += 1
@@ -66,6 +69,27 @@ def contract_only_code_blocks(text: str, enabled: bool = False) -> tuple[str, in
         containers, pos = _parse_line_containers(content, containers)
         opening = _fence_open(content[pos:])
         if opening is None:
+            suspicious = _loose_fence_open(content)
+            if suspicious is not None:
+                prefix, marker, width, _trailing = suspicious
+                output.append(prefix + OMITTED_CODE_BLOCK + "\n")
+                close_index = index + 1
+                while close_index < len(lines):
+                    close = _without_line_ending(lines[close_index]).expandtabs(4)
+                    candidate = _loose_fence_open(close)
+                    if (
+                        candidate is not None
+                        and candidate[1] == marker
+                        and candidate[2] >= width
+                        and candidate[3] == ""
+                    ):
+                        break
+                    close_index += 1
+                total += 1
+                if close_index == len(lines):
+                    break
+                index = close_index + 1
+                continue
             output.append(line)
             index += 1
             continue
@@ -73,7 +97,7 @@ def contract_only_code_blocks(text: str, enabled: bool = False) -> tuple[str, in
         marker, width, language, fence_indent = opening
         close_index = index + 1
         while close_index < len(lines):
-            close_content = _without_line_ending(lines[close_index])
+            close_content = _without_line_ending(lines[close_index]).expandtabs(4)
             matched, close_pos = _match_containers(close_content, containers)
             if matched and _is_closing_fence(close_content[close_pos:], marker, width):
                 break
@@ -91,11 +115,11 @@ def contract_only_code_blocks(text: str, enabled: bool = False) -> tuple[str, in
 
         body_parts: list[str] = []
         for body_line in lines[index + 1 : close_index]:
-            body_content = _without_line_ending(body_line)
+            body_content = _without_line_ending(body_line).expandtabs(4)
             body_ending = _line_ending(body_line)
             matched, body_pos = _match_containers(body_content, containers)
             if not matched:
-                body_parts.append(body_line)
+                body_parts.append(body_content + body_ending)
                 continue
             body_rest = _strip_up_to_spaces(body_content[body_pos:], fence_indent)
             body_parts.append(body_rest + body_ending)
@@ -194,6 +218,66 @@ def _contract_class(node: ast.ClassDef) -> ast.ClassDef:
                 body.append(_contract_class(statement))
     cloned.body = body or [ast.Expr(ast.Constant(value=Ellipsis))]
     return cloned
+
+
+def _loose_fence_open(content: str) -> tuple[str, str, int, str] | None:
+    index = 0
+    while index < len(content) and content[index] == " ":
+        index += 1
+    leading = content[:index]
+    parts: list[str] = []
+    pos = index
+    while pos < len(content):
+        if content[pos] == ">":
+            if not parts:
+                parts.append(leading)
+            parts.append("> ")
+            pos += 1
+            if pos < len(content) and content[pos] in (" ", "\t"):
+                pos += 1
+            while pos < len(content) and content[pos] in (" ", "\t"):
+                pos += 1
+            continue
+        token = _loose_list_marker(content, pos)
+        if token is None:
+            break
+        if not parts:
+            parts.append(leading)
+        parts.append(token + " ")
+        pos += len(token)
+        while pos < len(content) and content[pos] in (" ", "\t"):
+            pos += 1
+    if pos >= len(content) or content[pos] not in ("`", "~"):
+        return None
+    marker = content[pos]
+    end = pos
+    while end < len(content) and content[end] == marker:
+        end += 1
+    width = end - pos
+    if width < 3:
+        return None
+    trailing = content[end:].strip(" \t")
+    if marker == "`" and "`" in trailing:
+        return None
+    return ("".join(parts) if parts else leading), marker, width, trailing
+
+
+def _loose_list_marker(content: str, pos: int) -> str | None:
+    marker = content[pos]
+    if marker in "-+*":
+        return marker
+    if marker.isascii() and marker.isdigit():
+        end = pos
+        while (
+            end < len(content)
+            and content[end].isascii()
+            and content[end].isdigit()
+            and end - pos < 9
+        ):
+            end += 1
+        if end < len(content) and content[end] in ".)":
+            return content[pos : end + 1]
+    return None
 
 
 def _fence_open(line: str) -> tuple[str, int, str | None, int] | None:

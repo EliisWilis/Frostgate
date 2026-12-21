@@ -368,6 +368,41 @@ async def test_contract_enabled_reduces_container_fences_and_drops_info_text(set
 
 
 @pytest.mark.asyncio
+async def test_contract_enabled_handles_tab_fences_and_omits_suspicious_fences(
+    settings, monkeypatch
+):
+    from dataclasses import replace
+
+    monkeypatch.setenv("FROSTGATE_GROQ_API_KEY", "groq-test-key")
+    settings = replace(settings, code_contract_only_enabled=True)
+    provider = _FakeProvider("plain answer")
+    app = create_app(settings, http_client=provider)
+    app.state.http_client = provider
+    code = (
+        "-\t```python\n"
+        "\tdef tab_total(items: list[int]) -> int:\n"
+        "\t\treturn sum(items) * 46\n"
+        "\t```\n"
+        "\n"
+        "-```python\n"
+        "  def hidden():\n"
+        "      return 'synthetic-suspicious-body'\n"
+        "  ```"
+    )
+    response = await _chat(app, {"model": "test", "messages": [{"role": "user", "content": code}]})
+
+    assert response.status_code == 200
+    sent = json.dumps(provider.calls[0][1])
+    assert "sum(items) * 46" not in sent
+    assert "synthetic-suspicious-body" not in sent
+    assert "def hidden" not in sent
+    assert "def tab_total(items: list[int]) -> int:" in sent
+    assert "[frostgate: code block omitted]" in sent
+    audit = json.loads(settings.audit_path.read_text(encoding="utf-8").splitlines()[0])
+    assert audit["counts"]["code_blocks_contracted"] == 2
+
+
+@pytest.mark.asyncio
 async def test_contract_enabled_fails_closed_on_unicode_closing_whitespace(settings, monkeypatch):
     from dataclasses import replace
 
