@@ -10,12 +10,21 @@ import re
 import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 
 from frostgate.agent import run_agent_loop
+from frostgate.agent_catalog import (
+    AGENT_LABELS,
+    AgentModelError,
+    agent_catalog_path,
+    api_model_rows,
+    load_snapshot,
+    resolve_agent_model,
+)
 from frostgate.audit import append_event
 from frostgate.config import Settings, read_local_token, resolve_provider_key
 from frostgate.egress.egress_firewall import (
@@ -1307,6 +1316,14 @@ def create_app(
                     }
                 },
             )
+        snapshot = load_snapshot(agent_catalog_path(settings.config_path)) or {}
+        agent_rows = api_model_rows(snapshot)
+        if agent_rows:
+            seen_ids = {row.get("id") for row in model_rows if isinstance(row.get("id"), str)}
+            for row in agent_rows:
+                if row["id"] not in seen_ids:
+                    seen_ids.add(row["id"])
+                    model_rows.append(row)
         return JSONResponse(content={"object": "list", "data": model_rows}, headers=headers)
 
     @app.post("/v1/chat/completions")
@@ -1383,19 +1400,39 @@ def create_app(
             upstream_payload["stream"] = False
             if settings.provider == "openrouter":
                 upstream_payload.pop("stream_options", None)
-            key = resolve_provider_key(settings)
-            if settings.provider != "ollama" and not key:
-                raise ProviderRequestError(
-                    "No API credential is configured for the selected provider"
+            agent_upstream = None
+            forward_provider: str
+            forward_endpoint: str | None
+            requested_model = upstream_payload.get("model")
+            if (
+                isinstance(requested_model, str)
+                and requested_model.split("/", 1)[0] in AGENT_LABELS
+            ):
+                agent_upstream = resolve_agent_model(
+                    Path.home(),
+                    requested_model,
+                    fallback_api_key=lambda provider: resolve_provider_key(settings, provider),
                 )
+                upstream_payload["model"] = agent_upstream.model
+                key = agent_upstream.api_key
+                forward_provider = agent_upstream.provider
+                forward_endpoint = agent_upstream.chat_url
+            else:
+                key = resolve_provider_key(settings)
+                if settings.provider != "ollama" and not key:
+                    raise ProviderRequestError(
+                        "No API credential is configured for the selected provider"
+                    )
+                forward_provider = settings.provider
+                forward_endpoint = dict(settings.custom_provider_urls).get(settings.provider)
 
             await apply_traffic_jitter()
             raw_response = await forward_chat(
                 upstream_payload,
-                provider=settings.provider,
+                provider=forward_provider,
                 api_key=key,
                 client=request.app.state.http_client,
-                endpoint_url=dict(settings.custom_provider_urls).get(settings.provider),
+                endpoint_url=forward_endpoint,
                 max_response_bytes=settings.max_response_bytes,
             )
             if not isinstance(raw_response, dict):
@@ -1554,6 +1591,20 @@ def create_app(
                         "rules": audit_rules,
                     }
                 },
+            )
+        except AgentModelError as exc:
+            await _safe_audit(
+                settings,
+                event="chat_blocked",
+                outcome="blocked",
+                provider=settings.provider,
+                counts={"secrets_redacted": redacted_count},
+                rules=["agent_model_error"],
+                latency_ms=int((time.monotonic() - started) * 1000),
+            )
+            return JSONResponse(
+                status_code=400,
+                content={"error": {"message": str(exc), "type": "agent_model_error"}},
             )
         except (ValueError, ScanRejected) as exc:
             code = "scanner_rejected" if isinstance(exc, ScanRejected) else "invalid_request"

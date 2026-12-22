@@ -15,6 +15,16 @@ from pathlib import Path
 import typer
 import yaml
 
+from frostgate.agent_catalog import (
+    AGENT_LABELS,
+    AgentCatalogError,
+    agent_catalog_path,
+    build_snapshot,
+    discover_agents,
+    load_snapshot,
+    sync_pickers,
+    write_snapshot,
+)
 from frostgate.audit import read_events
 from frostgate.config import (
     ConfigurationError,
@@ -73,6 +83,12 @@ honey_token_app = typer.Typer(
 config_app = typer.Typer(
     add_completion=False, no_args_is_help=True, help="Inspect or update local policy settings"
 )
+agents_app = typer.Typer(
+    add_completion=False,
+    no_args_is_help=True,
+    help="Discover local agent models and sync model-picker entries",
+)
+app.add_typer(agents_app, name="agents")
 app.add_typer(provider_app, name="provider")
 app.add_typer(git_app, name="git")
 app.add_typer(snapshot_app, name="snapshot")
@@ -799,6 +815,91 @@ def honey_token_keygen(
     )
 
 
+@agents_app.command("sync")
+def agents_sync(
+    action: str = typer.Argument("all", help="all (default), pickers, or catalog"),
+    config: Path | None = typer.Option(None, "--config", help="Path to Frostgate config YAML"),
+    home: Path | None = typer.Option(
+        None, "--home", help="Home directory containing agent configs (default: ~)"
+    ),
+    base_url: str = typer.Option(
+        "http://127.0.0.1:8080/v1",
+        "--base-url",
+        help="Frostgate base URL written into agent model-picker entries",
+    ),
+    no_pickers: bool = typer.Option(
+        False, "--no-pickers", help="Only write the secret-free model catalog snapshot"
+    ),
+) -> None:
+    """Discover OpenCode/Kilo models, write the catalog snapshot, and sync pickers."""
+    if action not in {"all", "pickers", "catalog"}:
+        typer.echo("Action must be all, pickers, or catalog", err=True)
+        raise typer.Exit(2)
+    try:
+        settings = load_settings(config)
+    except ConfigurationError as error:
+        typer.echo(f"Frostgate configuration error: {error}", err=True)
+        raise typer.Exit(2) from None
+    agent_home = (home or Path.home()).expanduser()
+    catalogs = discover_agents(agent_home)
+    if action != "pickers":
+        snapshot = build_snapshot(catalogs)
+        try:
+            write_snapshot(agent_catalog_path(settings.config_path), snapshot)
+        except AgentCatalogError as error:
+            typer.echo(f"Agent catalog error: {error}", err=True)
+            raise typer.Exit(2) from None
+    for catalog in catalogs:
+        free = sum(1 for model in catalog.models if model.free is True)
+        paid = sum(1 for model in catalog.models if model.free is False)
+        detail = f": {catalog.reason}" if catalog.reason else ""
+        typer.echo(
+            f"{catalog.label}: {catalog.status}{detail} "
+            f"({len(catalog.models)} models, {free} free, {paid} paid)"
+        )
+    if no_pickers or action == "catalog":
+        return
+    statuses = sync_pickers(
+        agent_home,
+        catalogs=catalogs,
+        base_url=base_url,
+        token_path=settings.token_path,
+    )
+    for agent, status in statuses.items():
+        typer.echo(f"{AGENT_LABELS[agent]} picker: {status}")
+
+
+@agents_app.command("list")
+def agents_list(
+    config: Path | None = typer.Option(None, "--config", help="Path to Frostgate config YAML"),
+    home: Path | None = typer.Option(
+        None, "--home", help="Home directory containing agent configs (default: ~)"
+    ),
+    json_output: bool = typer.Option(False, "--json", help="Print the catalog snapshot as JSON"),
+) -> None:
+    """Show the last discovered agent model catalog."""
+    try:
+        settings = load_settings(config)
+    except ConfigurationError as error:
+        typer.echo(f"Frostgate configuration error: {error}", err=True)
+        raise typer.Exit(2) from None
+    snapshot = load_snapshot(agent_catalog_path(settings.config_path))
+    if snapshot is None:
+        snapshot = build_snapshot(discover_agents((home or Path.home()).expanduser()))
+    if json_output:
+        typer.echo(json.dumps(snapshot, ensure_ascii=False))
+        return
+    for name, entry in snapshot.get("agents", {}).items():
+        models = entry.get("models", [])
+        free = sum(1 for model in models if model.get("free") is True)
+        paid = sum(1 for model in models if model.get("free") is False)
+        detail = f": {entry.get('reason')}" if entry.get("reason") else ""
+        typer.echo(
+            f"{entry.get('label', AGENT_LABELS.get(name, name))}: {entry.get('status')}{detail} "
+            f"({len(models)} models, {free} free, {paid} paid)"
+        )
+
+
 @app.command("synthetic-data")
 def synthetic_data_command(
     schema: Path = typer.Option(..., "--schema", help="Path to a bounded JSON object schema"),
@@ -991,6 +1092,7 @@ def main() -> None:
         typer.echo("  audit       Show metadata-only audit events")
         typer.echo("  doctor      Print a metadata-only diagnostic report")
         typer.echo("  config      Inspect or update local policy settings")
+        typer.echo("  agents      Discover agent models and sync pickers")
         typer.echo("  provider    Manage explicitly configured AI providers")
         typer.echo("  git         Scan local Git diffs for secrets")
         typer.echo("  snapshot    Create, list, or roll back workspace snapshots")

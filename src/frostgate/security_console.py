@@ -15,6 +15,15 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, cast
 
+from frostgate.agent_catalog import (
+    AGENT_LABELS,
+    agent_catalog_path,
+    build_snapshot,
+    discover_agents,
+    load_snapshot,
+    sync_pickers,
+    write_snapshot,
+)
 from frostgate.config import load_settings, read_local_token
 from frostgate.ingress.injection_guard import sanitize_injection
 from frostgate.ingress.secret_redactor import SessionVault, redact_text
@@ -59,6 +68,9 @@ class ConsoleState:
     answer: str | None = None
     error: str | None = None
     sending: bool = False
+    agent_catalog: dict[str, Any] | None = None
+    agent_catalog_mtime: float | None = None
+    agent_catalog_loaded: bool = False
 
     def item_count(self) -> int:
         return {
@@ -314,6 +326,101 @@ def render_help(console: Any) -> None:
     console.print(Panel(detail, title="WHAT EACH GUARD DOES", border_style="#334155"))
 
 
+def load_agent_snapshot(state: ConsoleState, path: Path) -> bool:
+    """Reload the catalog snapshot when the file changed; return True on change."""
+    try:
+        mtime: float | None = path.stat().st_mtime
+    except OSError:
+        mtime = None
+    if state.agent_catalog_loaded and state.agent_catalog_mtime == mtime:
+        return False
+    state.agent_catalog_loaded = True
+    state.agent_catalog_mtime = mtime
+    state.agent_catalog = load_snapshot(path)
+    return True
+
+
+def refresh_agent_catalog(
+    home: Path | None = None,
+    config_path: Path | None = None,
+    *,
+    picker_base_url: str | None = None,
+    token_path: Path | None = None,
+) -> dict[str, Any] | None:
+    """Discover local agent models, write the secret-free snapshot, return it."""
+    agent_home = home or Path.home()
+    try:
+        catalogs = discover_agents(agent_home)
+        snapshot = build_snapshot(catalogs)
+        write_snapshot(agent_catalog_path(config_path), snapshot)
+        if picker_base_url and token_path is not None:
+            sync_pickers(
+                agent_home,
+                catalogs=catalogs,
+                base_url=picker_base_url,
+                token_path=token_path,
+            )
+    except Exception:
+        return None
+    return snapshot
+
+
+def render_agent_catalog(console: Any, snapshot: dict[str, Any] | None) -> None:
+    from rich import box
+    from rich.panel import Panel
+    from rich.table import Table
+    from rich.text import Text
+
+    if not snapshot:
+        console.print(
+            Panel(
+                Text(
+                    "No agent catalog yet. Run `frostgate agents sync` or press r.",
+                    style="dim",
+                ),
+                title="AGENT MODELS",
+                border_style="#334155",
+                box=box.HEAVY,
+            )
+        )
+        return
+    agents = snapshot.get("agents") or {}
+    table = Table(box=box.SIMPLE_HEAD, expand=True)
+    table.add_column("Agent", style="bold", no_wrap=True, min_width=20)
+    table.add_column("Status", overflow="fold")
+    table.add_column("Models", no_wrap=True)
+    table.add_column("Free", no_wrap=True, style="green")
+    table.add_column("Paid", no_wrap=True, style="yellow")
+    table.add_column("Updated", style="dim", no_wrap=True)
+    for name in AGENT_LABELS:
+        entry = agents.get(name)
+        if not isinstance(entry, dict):
+            table.add_row(AGENT_LABELS[name], Text("not synced", style="dim"), "-", "-", "-", "-")
+            continue
+        raw_models = entry.get("models")
+        models: list[Any] = raw_models if isinstance(raw_models, list) else []
+        free_count = sum(
+            1 for model in models if isinstance(model, dict) and model.get("free") is True
+        )
+        paid_count = sum(
+            1 for model in models if isinstance(model, dict) and model.get("free") is False
+        )
+        status = str(entry.get("status", "unknown"))
+        if status != "ok" and entry.get("reason"):
+            status = f"{status}: {entry.get('reason')}"
+        count_text = f"{len(models)} model" if len(models) == 1 else f"{len(models)} models"
+        updated = str(entry.get("updated_at", ""))[11:19] or "-"
+        table.add_row(
+            str(entry.get("label", AGENT_LABELS[name])),
+            status,
+            count_text,
+            str(free_count),
+            str(paid_count),
+            updated,
+        )
+    console.print(Panel(table, title="AGENT MODELS", border_style="#38bdf8", box=box.HEAVY))
+
+
 def render_main_menu(console: Any, state: ConsoleState) -> None:
     from rich import box
     from rich.panel import Panel
@@ -332,7 +439,8 @@ def render_main_menu(console: Any, state: ConsoleState) -> None:
             Text(description, style="dim"),
         )
     console.print(Panel(table, title="MAIN MENU", border_style="#38bdf8", box=box.HEAVY))
-    console.print(Text("↑↓ move  ·  Enter open  ·  q quit", style="dim"))
+    render_agent_catalog(console, state.agent_catalog)
+    console.print(Text("↑↓ move  ·  Enter open  ·  r refresh models  ·  q quit", style="dim"))
 
 
 def render_settings(console: Any, state: ConsoleState) -> None:
@@ -558,6 +666,8 @@ def run_console(port: int = 8080, config_path: Path | None = None) -> int:
         include_indonesian_pii=bool(settings.indonesian_pii_redaction_enabled),
         local_scan_enabled=bool(settings.local_scan_enabled),
     )
+    catalog_path = agent_catalog_path(settings.config_path)
+    load_agent_snapshot(state, catalog_path)
 
     def draw(width: int) -> str:
         stream = io.StringIO()
@@ -691,6 +801,35 @@ def run_console(port: int = 8080, config_path: Path | None = None) -> int:
     )
     kb = cast(KeyBindings, app.key_bindings)
 
+    async def refresh_catalog() -> None:
+        snapshot = await asyncio.to_thread(
+            refresh_agent_catalog,
+            Path.home(),
+            settings.config_path,
+            picker_base_url=f"http://127.0.0.1:{port}/v1",
+            token_path=settings.token_path,
+        )
+        if snapshot is not None:
+            state.agent_catalog = snapshot
+            state.agent_catalog_loaded = True
+            try:
+                state.agent_catalog_mtime = catalog_path.stat().st_mtime
+            except OSError:
+                state.agent_catalog_mtime = None
+            app.invalidate()
+
+    async def catalog_loop() -> None:
+        if state.agent_catalog is None:
+            await refresh_catalog()
+        last_refresh = time.monotonic()
+        while True:
+            await asyncio.sleep(1.0)
+            if load_agent_snapshot(state, catalog_path):
+                app.invalidate()
+            if time.monotonic() - last_refresh >= 30.0:
+                last_refresh = time.monotonic()
+                await refresh_catalog()
+
     def go(screen: str) -> None:
         state.screen = screen
         state.selected = 0
@@ -811,6 +950,10 @@ def run_console(port: int = 8080, config_path: Path | None = None) -> int:
         state.active.update({name: turn_on for name in SCANNERS})
         event.app.invalidate()
 
+    @kb.add("r", filter=Condition(lambda: state.screen == "main"))
+    def _refresh(event) -> None:
+        event.app.create_background_task(refresh_catalog())
+
     @kb.add("escape", filter=Condition(lambda: state.screen == "input"))
     def _cancel(event) -> None:
         go("main")
@@ -835,5 +978,6 @@ def run_console(port: int = 8080, config_path: Path | None = None) -> int:
         event.app.exit()
 
     app.layout.focus(top_window)
+    app.create_background_task(catalog_loop())
     app.run()
     return 0

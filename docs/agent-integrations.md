@@ -146,6 +146,42 @@ OpenCode's documentation does not settle whether every provider adapter can reac
 
 Tested on 19 December 2026 with OpenCode 2.4.6: a separate config using the OpenAI-compatible provider, `--standalone` (so it did not attach to a shared background server), and `project_root: /` completed a chat and a `read` tool-call loop. At a normal project root the request was blocked with `path_outside_project_root`; widening the root is a debugging step, not a recommended default.[13] [14] [15]
 
+### Agent model catalog for OpenCode and Kilo
+
+`frostgate agents sync` reads local OpenCode (`~/.config/opencode/opencode.json[c]`,
+`opencode models`) and Kilo (`~/.config/kilo/kilo.jsonc`, `kilo models --verbose`
+when the Kilo CLI is in `PATH`, else `~/.cache/kilo/models.json` and
+`~/.local/share/kilo/kilo.db`) sources and writes a secret-free snapshot to
+`~/.frostgate/agent-catalog.json` (mode `0600`). For Kilo, the CLI also supplies
+display names, the gateway API URL, and `isFree` pricing metadata; without the
+CLI only connected providers listed in Kilo's config/credential store are read.
+The Frostgate console shows the snapshot under **AGENT MODELS**, reloads on file
+changes, and refreshes every 30 seconds or on `r`.
+
+The same sync adds managed picker entries `frostgate(opencode)` and
+`frostgate(kilo)` to the agent configs, pointing at Frostgate with the local
+token file reference. Existing providers and their keys are untouched; the first
+change leaves a `*.frostgate-bak` backup. Requests from those entries use model
+ids `opencode/<provider>/<model>` or `kilo/<provider>/<model>`; Frostgate
+resolves the agent's own base URL and key at request time and forwards upstream
+without storing credentials; if the agent provider has no stored key, Frostgate
+may fall back to its own configured key for that provider (for example
+`FROSTGATE_CUSTOM_COARENA_API_KEY`). Use `frostgate agents sync --no-pickers`
+for only the snapshot, `frostgate agents sync pickers` for only picker configs,
+and `frostgate agents list [--json]` to inspect the snapshot. When
+the Kilo CLI is available its `kilo models --verbose` output lists the Kilo
+gateway catalog (`kilo/kilo/...` in the picker); otherwise Kilo needs at least
+one connected provider before its picker entry is written.
+
+Kilo CLI non-TUI and tool use: `kilo run [--auto] [--format json]
+[--model provider/model] "prompt"` (installed with `npm install -g
+@kilocode/cli`). Kilo is agentic and calls its tools (`bash`, `read`, `edit`,
+`glob`, `grep`, `webfetch`, `task`, ...) subject to `permission` config; without
+`--auto`, non-interactive permission prompts are rejected. `kilo models
+[--verbose]`, `kilo auth list`, `kilo debug config`, and `kilo serve` cover
+discovery, credentials, config, and a headless server; bare `kilo` opens the
+TUI.
+
 ### OpenClaw
 
 Install using the [official OpenClaw install guide][16]. Its custom-provider docs describe the `openai-completions` adapter and configuration file at `~/.openclaw/openclaw.json`.[17] [19] Merge a provider into the existing config; do not replace unrelated settings:
