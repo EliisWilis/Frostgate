@@ -271,7 +271,19 @@ Keep the terminal running. The local service is available at `http://127.0.0.1:8
 
 ### Upgrade or uninstall
 
-From an activated virtual environment, update the checkout and reinstall the package:
+From an activated virtual environment, update the existing checkout in place:
+
+```sh
+frostgate update
+```
+
+The command refuses tracked local changes, runs `git pull --ff-only`, and reinstalls the package into the current interpreter. It does not clone again and does not touch local state under `~/.frostgate/`. Restart a running `frostgate start` process afterward. If you run it from another directory, pass the checkout explicitly:
+
+```sh
+frostgate update --repo /path/to/Frostgate
+```
+
+If the checkout has diverged or you installed from a release archive without `.git`, update manually:
 
 ```sh
 git pull --ff-only

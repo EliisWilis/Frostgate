@@ -7,6 +7,7 @@ import ipaddress
 import json
 import os
 import secrets
+import subprocess
 import sys
 import tempfile
 from dataclasses import fields
@@ -408,6 +409,59 @@ def doctor_command(
     )
     report.append("egress_self_check=" + ("pass" if self_check else "fail"))
     typer.echo("\n".join(report))
+
+
+def _frostgate_checkout(repo: Path | None) -> Path:
+    candidates = [repo] if repo is not None else [Path.cwd(), Path(__file__).resolve().parents[2]]
+    for candidate in candidates:
+        root = candidate.expanduser().resolve()
+        try:
+            project = (root / "pyproject.toml").read_text(encoding="utf-8")
+        except (OSError, UnicodeError):
+            continue
+        if (root / ".git").exists() and 'name = "frostgate"' in project:
+            return root
+    typer.echo(
+        "No Frostgate git checkout found; run this from the repository root or pass --repo.",
+        err=True,
+    )
+    raise typer.Exit(2)
+
+
+def _run_update_step(command: list[str], root: Path) -> subprocess.CompletedProcess[str]:
+    try:
+        return subprocess.run(command, cwd=root, check=False, text=True, capture_output=True)
+    except OSError as exc:
+        typer.echo(f"Update failed: {exc}", err=True)
+        raise typer.Exit(1) from None
+
+
+def _update_error(result: subprocess.CompletedProcess[str]) -> str:
+    return (result.stderr or result.stdout).strip() or "command failed"
+
+
+@app.command("update")
+def update_command(
+    repo: Path | None = typer.Option(None, "--repo", help="Frostgate checkout to update"),
+) -> None:
+    """Update an existing checkout in place and reinstall the package."""
+    root = _frostgate_checkout(repo)
+    status = _run_update_step(["git", "status", "--porcelain", "--untracked-files=no"], root)
+    if status.returncode != 0:
+        typer.echo("Could not inspect the checkout: " + _update_error(status), err=True)
+        raise typer.Exit(1)
+    if status.stdout.strip():
+        typer.echo("Checkout has local changes; commit or stash them before updating.", err=True)
+        raise typer.Exit(1)
+    pull = _run_update_step(["git", "pull", "--ff-only"], root)
+    if pull.returncode != 0:
+        typer.echo("Update failed: " + _update_error(pull), err=True)
+        raise typer.Exit(1)
+    install = _run_update_step([sys.executable, "-m", "pip", "install", "--upgrade", "."], root)
+    if install.returncode != 0:
+        typer.echo("Reinstall failed: " + _update_error(install), err=True)
+        raise typer.Exit(1)
+    typer.echo("Frostgate updated. Restart any running frostgate process.")
 
 
 def _effective_settings_values(config_path: Path | None) -> dict[str, object]:
@@ -1067,6 +1121,7 @@ def main() -> None:
             "mcp",
             "audit",
             "doctor",
+            "update",
             "synthetic-data",
             "k-anonymize",
         }:
@@ -1077,6 +1132,7 @@ def main() -> None:
                 "mcp": "Usage: frostgate mcp [--config PATH]",
                 "audit": "Usage: frostgate audit [--limit 1..500] [--config PATH]",
                 "doctor": "Usage: frostgate doctor [--config PATH]",
+                "update": "Usage: frostgate update [--repo PATH]",
                 "synthetic-data": "Usage: frostgate synthetic-data --schema PATH [--count 1..1000] [--seed INTEGER]",
                 "k-anonymize": "Usage: frostgate k-anonymize --input JSONL_PATH --policy POLICY_JSON",
             }[command]
@@ -1091,6 +1147,7 @@ def main() -> None:
         typer.echo("  mcp         Serve read-only MCP tools over STDIO")
         typer.echo("  audit       Show metadata-only audit events")
         typer.echo("  doctor      Print a metadata-only diagnostic report")
+        typer.echo("  update      Update the checkout and reinstall in place")
         typer.echo("  config      Inspect or update local policy settings")
         typer.echo("  agents      Discover agent models and sync pickers")
         typer.echo("  provider    Manage explicitly configured AI providers")
