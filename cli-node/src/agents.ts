@@ -88,13 +88,6 @@ export const AGENTS: AgentOption[] = [
     binaries: ["continue"],
   },
   {
-    id: "aider",
-    name: "Aider",
-    protocol: "openai-chat",
-    note: "Works with an OpenAI-compatible base URL; use --no-stream if a delayed SSE is rejected.",
-    binaries: ["aider"],
-  },
-  {
     id: "goose",
     name: "Goose",
     protocol: "openai-chat",

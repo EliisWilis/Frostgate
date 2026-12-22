@@ -37,9 +37,9 @@ test("every supported provider ships a non-empty model catalog", () => {
   assert.equal(total, 706);
 });
 
-test("agent catalog contains the 13 supported clients", () => {
-  assert.equal(AGENTS.length, 13);
-  assert.equal(new Set(AGENTS.map((item) => item.id)).size, 13);
+test("agent catalog contains the 12 supported clients", () => {
+  assert.equal(AGENTS.length, 12);
+  assert.equal(new Set(AGENTS.map((item) => item.id)).size, 12);
 });
 
 test("choosing an agent never enables a native pass-through implicitly", () => {
@@ -53,16 +53,15 @@ test("choosing an agent never enables a native pass-through implicitly", () => {
 });
 
 test("detectAgents reports only installed binaries", () => {
-  const installed = new Set(["claude", "aider", "qwen"]);
+  const installed = new Set(["claude", "qwen"]);
   assert.deepEqual(detectAgents((binary) => installed.has(binary)), [
     "claude-code",
-    "aider",
     "qwen-code",
   ]);
 });
 
 test("host-detected binaries override the container path", () => {
-  assert.deepEqual(detectAgentsFromList("claude,aider", () => false), ["claude-code", "aider"]);
+  assert.deepEqual(detectAgentsFromList("claude,qwen", () => false), ["claude-code", "qwen-code"]);
   assert.deepEqual(detectAgentsFromList(undefined, (binary) => binary === "qwen"), ["qwen-code"]);
 });
 

@@ -20,7 +20,7 @@ mkdir -p "$HOME/.frostgate"
 chmod 700 "$HOME/.frostgate"
 
 host_binaries=""
-for candidate in codex codex-security hermes opencode openclaw claude gemini kilo cline roo continue cursor aider goose qwen; do
+for candidate in codex codex-security hermes opencode openclaw claude gemini kilo cline roo continue cursor goose qwen; do
   if command -v "$candidate" >/dev/null 2>&1; then
     host_binaries="${host_binaries:+$host_binaries,}$candidate"
   fi

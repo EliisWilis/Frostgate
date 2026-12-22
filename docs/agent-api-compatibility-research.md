@@ -1,12 +1,12 @@
 # Kompatibilitas API Frostgate dengan klien agent
 
-Penilaian ini membandingkan 15 klien dengan API Frostgate: tersedia `POST /v1/chat/completions` dan `GET /v1/models`; jalur Responses hanya tersedia untuk OpenAI native atau endpoint Responses yang didaftarkan eksplisit; hanya satu upstream aktif. Pemeriksaan kode proyek menegaskan kedua mode stream dibuffer: Chat Completions diteruskan ke upstream dengan `stream: false` lalu dibuat ulang sebagai satu chunk SSE, sedangkan Responses SSE dibaca penuh sebelum replay. Jadi Frostgate tidak mengirim token secara incremental.
+Penilaian ini membandingkan 14 klien dengan API Frostgate: tersedia `POST /v1/chat/completions` dan `GET /v1/models`; jalur Responses hanya tersedia untuk OpenAI native atau endpoint Responses yang didaftarkan eksplisit; hanya satu upstream aktif. Pemeriksaan kode proyek menegaskan kedua mode stream dibuffer: Chat Completions diteruskan ke upstream dengan `stream: false` lalu dibuat ulang sebagai satu chunk SSE, sedangkan Responses SSE dibaca penuh sebelum replay. Jadi Frostgate tidak mengirim token secara incremental.
 
-Secara praktis, **Hermes, OpenCode, OpenClaw, Kilo Code, Cline, Roo Code, Continue, Aider, Goose, dan Qwen Code** memiliki jalur konfigurasi Chat Completions yang didokumentasikan atau bersyarat. Namun, mereka tidak mendapat streaming token incremental dari Frostgate saat ini; perlu uji apakah mode tanpa stream atau SSE yang baru selesai masih dapat dipakai. Auth, route, model, dan tools juga belum diuji end-to-end. **Codex CLI/Desktop dan Codex Security CLI** memerlukan Responses API dengan streaming incremental; Frostgate tidak cocok langsung. **Claude Code** memerlukan Anthropic Messages, sedangkan **Gemini CLI** memakai Gemini-native API. Untuk **Cursor**, dokumentasi tidak cukup untuk memastikan route, auth, atau akses ke endpoint lokal.
+Secara praktis, **Hermes, OpenCode, OpenClaw, Kilo Code, Cline, Roo Code, Continue, Goose, dan Qwen Code** memiliki jalur konfigurasi Chat Completions yang didokumentasikan atau bersyarat. Namun, mereka tidak mendapat streaming token incremental dari Frostgate saat ini; perlu uji apakah mode tanpa stream atau SSE yang baru selesai masih dapat dipakai. Auth, route, model, dan tools juga belum diuji end-to-end. **Codex CLI/Desktop dan Codex Security CLI** memerlukan Responses API dengan streaming incremental; Frostgate tidak cocok langsung. **Claude Code** memerlukan Anthropic Messages, sedangkan **Gemini CLI** memakai Gemini-native API. Untuk **Cursor**, dokumentasi tidak cukup untuk memastikan route, auth, atau akses ke endpoint lokal.
 
 Tidak ada hasil yang menyatakan uji end-to-end Frostgate dengan klien mana pun telah dilakukan. “Dokumented conditional” berarti mekanisme atau jalur klien didukung dokumentasi dan secara konseptual dapat dipasangkan dengan Frostgate, bukan jaminan integrasi berjalan. Tidak ada jaminan kompatibilitas 100%. Endpoint, konfigurasi UI, auth, kemampuan model, serta perilaku klien dapat berubah menurut versi; lakukan validasi pada versi dan deployment yang benar-benar digunakan.
 
-## Matriks 15 klien
+## Matriks 14 klien
 
 ## Status per klien
 
@@ -22,7 +22,6 @@ Tidak ada hasil yang menyatakan uji end-to-end Frostgate dengan klien mana pun t
 - **Roo Code** — ``documented_conditional``. **Jalur:** OpenAI Compatible / Chat Completions. Provider OpenAI-compatible, model dan custom headers tersedia. Frostgate tidak mengirim streaming incremental; penerimaan chunk lengkap, route aktual, bearer header, tool calls dan batas satu upstream terhadap paralelisme perlu diuji. Belum diuji E2E. [26], [27].
 - **Continue** — ``conditional``. **Jalur:** Provider `openai`, Chat Completions; paksa `useResponsesApi: false` bila perlu. `apiBase` dan bearer `apiKey` didokumentasikan. Model/config tertentu dapat memilih Responses secara default. Kedua rute stream Frostgate tidak incremental; penerimaan stream tertunda, GET `/v1/models`, dan tools perlu diuji. [28], [29], [30].
 - **Cursor** — ``conditional``. **Jalur:** Custom OpenAI-compatible base URL; route spesifik tidak dipastikan. Dokumentasi yang ditinjau tidak mengunci path outbound, discovery, format bearer, atau kesesuaian loopback lokal. Request Cursor melewati backend Cursor untuk final prompt building sebagaimana dirangkum pada temuan; karena itu jangan menganggap `127.0.0.1` Frostgate otomatis dapat dijangkau. Perlu verifikasi langsung pada fitur/build yang digunakan. Belum diuji E2E. [31], [32], [33].
-- **Aider** — ``documented_conditional``. **Jalur:** OpenAI-compatible endpoint melalui LiteLLM. Base endpoint dan model OpenAI-compatible didukung; literal route tidak dinyatakan pada dokumentasi yang diperiksa. Token dapat dimasukkan sebagai API key, tetapi header auth arbitrer tidak terverifikasi. Aider memiliki `--no-stream`; bila streaming dipakai, Frostgate hanya menghasilkan satu chunk setelah respons selesai. Workflow edit standar tidak bergantung pada native tool calling Frostgate. Belum diuji E2E. [34], [35], [36].
 - **Goose** — ``documented_conditional``. **Jalur:** OpenAI-compatible `v1/chat/completions`. Custom provider dapat memakai format OpenAI-compatible dan endpoint lengkap; custom header bearer tersedia pada konfigurasi CLI/file, bukan langsung dari Desktop. Discovery tidak dipastikan; Frostgate membuffer SSE Chat, jadi dukungan streaming incremental tidak ada, sedangkan penerimaan chunk selesai dan tools perlu diuji. Belum diuji E2E. [37], [38], [39].
 - **Qwen Code** — ``documented_conditional``. **Jalur:** OpenAI-compatible Chat Completions, `wireApi: chat-completions`. Custom OpenAI provider, `baseUrl`, `envKey`, model ID dan Chat Completions didokumentasikan. Jangan memilih `responses` kecuali route Responses yang tepat terdaftar. Frostgate tidak mengirim SSE incremental; penerimaan stream tertunda, tools dan auth aktual perlu diuji. Belum diuji E2E. [40], [41], [42].
 
@@ -47,7 +46,7 @@ Tidak ada hasil yang menyatakan uji end-to-end Frostgate dengan klien mana pun t
 
 ### Kesenjangan bukti yang tersisa
 
-- Tidak ada tes nyata yang mengirim request dari salah satu dari 15 klien ke Frostgate; autentikasi, route final, loopback, status code/error, maupun respons belum terverifikasi end-to-end.
+- Tidak ada tes nyata yang mengirim request dari salah satu dari 14 klien ke Frostgate; autentikasi, route final, loopback, status code/error, maupun respons belum terverifikasi end-to-end.
 - Kedua rute SSE dibuffer sampai respons lengkap: Chat Completions diubah menjadi satu chunk SSE, sedangkan Responses SSE diparse/diinspeksi penuh sebelum replay. Belum diketahui klien mana yang dapat memakai mode non-stream atau menerima perilaku tertunda tersebut.
 - Dukungan tool calling Frostgate pada Chat Completions—termasuk schema masuk, tool-call response, ID, hasil tool dan kelanjutan—tidak ditetapkan.
 - Discovery `GET /v1/models`, format katalog model, dan kebutuhan discovery berbeda antar klien; tidak boleh diasumsikan semua klien memanggil route itu atau menerima daftar ID sederhana.
@@ -109,9 +108,6 @@ Sumber di setiap uraian klien merujuk dokumentasi vendor yang relevan. Kesimpula
 [31]: https://cursor.com/docs/settings/api-keys "API keys"
 [32]: https://cursor.com/docs/models-and-pricing "models and pricing"
 [33]: https://cursor.com/docs/enterprise/network-configuration "network configuration"
-[34]: https://aider.chat/docs/llms/openai-compat.html "OpenAI-compatible"
-[35]: https://aider.chat/docs/config/api-keys.html "API keys"
-[36]: https://aider.chat/docs/config/options.html "options"
 [37]: https://goose-docs.ai/docs/getting-started/providers/ "Providers"
 [38]: https://goose-docs.ai/docs/guides/config-files/ "config files"
 [39]: https://goose-docs.ai/docs/guides/environment-variables/ "environment variables"
