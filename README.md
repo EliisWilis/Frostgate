@@ -283,6 +283,12 @@ The command refuses tracked local changes, runs `git pull --ff-only`, and reinst
 frostgate update --repo /path/to/Frostgate
 ```
 
+Git uses your existing credentials. If the remote needs a specific SSH key, set `GIT_SSH_COMMAND` for the update:
+
+```sh
+GIT_SSH_COMMAND='ssh -i ~/.ssh/id_ed25519_frostgate' frostgate update
+```
+
 If the checkout has diverged or you installed from a release archive without `.git`, update manually:
 
 ```sh
